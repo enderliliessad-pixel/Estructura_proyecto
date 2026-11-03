@@ -54,7 +54,7 @@ def test_cruce_pendiente_y_aprobada(db,inicio,fin):
 
 def test_no_cruza_otro_empleado_y_fechas_adyacentes(db):
     c,_,e=db;assert crear(c).status_code==201
-    e("INSERT INTO vacaciones.saldos VALUES (40,2,'Actual',15,0,15,'2024-11-15','2025-11-14','2025-11-15')")
+    e("INSERT INTO vacaciones.saldos(id_saldo,id_empleado,periodo,dias_asignados,dias_utilizados,dias_disponibles,fecha_inicio_periodo,fecha_fin_periodo,fecha_acreditacion) VALUES (40,2,'Actual',15,0,15,'2024-11-15','2025-11-14','2025-11-15')")
     assert crear(c,empleado=2).status_code==201
     assert crear(c,'2026-11-06','2026-11-06').status_code==201
 
@@ -99,13 +99,13 @@ def test_anticipo_limite_acumulado_por_periodo(db):
 def test_no_anticipa_periodos_que_no_han_empezado(db):
     c,_,e=db
     e('UPDATE vacaciones.saldos SET dias_utilizados=15,dias_disponibles=0')
-    e("INSERT INTO vacaciones.saldos VALUES (40,1,'Remoto',15,0,15,'2026-11-15','2027-11-14','2027-11-15')")
+    e("INSERT INTO vacaciones.saldos(id_saldo,id_empleado,periodo,dias_asignados,dias_utilizados,dias_disponibles,fecha_inicio_periodo,fecha_fin_periodo,fecha_acreditacion) VALUES (40,1,'Remoto',15,0,15,'2026-11-15','2027-11-14','2027-11-15')")
     assert crear(c).status_code==409
 
 
 def test_anticipo_para_empleado_sin_primer_aniversario(db):
     c,_,e=db
-    e("INSERT INTO vacaciones.saldos VALUES (40,2,'Primer año',15,0,15,'2026-02-01','2027-01-31','2027-02-01')")
+    e("INSERT INTO vacaciones.saldos(id_saldo,id_empleado,periodo,dias_asignados,dias_utilizados,dias_disponibles,fecha_inicio_periodo,fecha_fin_periodo,fecha_acreditacion) VALUES (40,2,'Primer año',15,0,15,'2026-02-01','2027-01-31','2027-02-01')")
     assert crear(c,empleado=2).status_code==201
     assert c.get('/solicitudes/detalle/1/reservas').json()[0]['es_anticipo'] is True
 
