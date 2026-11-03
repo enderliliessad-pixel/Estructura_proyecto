@@ -62,7 +62,7 @@ async def rechazar_solicitud(
             
             # Se va a crear el registro del motivo de aprobacion o negracion de la solicitud con los datos del aprobador
             aprobacion = Aprobacion(
-                id_solicitud=id_solicitud,
+                id_solicitud=id_solicitud, id_empleado=solicitud.id_empleado,
                 id_aprobador=datos.id_aprobador,
                 decision="RECHAZADA",
                 observacion=datos.observacion,
@@ -96,9 +96,7 @@ async def rechazar_solicitud(
 async def aprobar_solicitud(sesion: AsyncSession, id_solicitud: int, datos: AprobacionCrear) -> AprobacionRespuesta:
     try:
         async with sesion.begin():
-            # bloque para que un proceso termine antes de empezar otro
             solicitud = await bloquear_solicitud_y_empleado(sesion, id_solicitud)
-            # validaciones de regla de varios tipo, como vacio, si no es, etc
             if solicitud is None:
                 raise HTTPException(status_code=404, detail="La solicitud no existe.")
             if solicitud.tipo != "VACACIONES" or solicitud.estado != "PENDIENTE":
@@ -111,20 +109,14 @@ async def aprobar_solicitud(sesion: AsyncSession, id_solicitud: int, datos: Apro
                 raise HTTPException(status_code=403, detail="El aprobador no está habilitado en Talento Humano.")
             await validar_solicitud_reservable(sesion, solicitud)
             await descontar_reservas(sesion, solicitud)
-            # registro con la decision de aprobacion
-            decision = Aprobacion(id_solicitud=id_solicitud, 
-                                  id_aprobador=datos.id_aprobador,
-                                 decision="APROBADA", 
-                                 observacion=datos.observacion,
+            decision = Aprobacion(id_solicitud=id_solicitud, id_empleado=solicitud.id_empleado, id_aprobador=datos.id_aprobador,
+                                 decision="APROBADA", observacion=datos.observacion,
                                  fecha=datetime.now(timezone.utc).replace(tzinfo=None))
-            # Actualización del estado de la solicitud
             solicitud.estado = "APROBADA"
             decision = await insertar_aprobacion(sesion, decision)
             await guardar_cambios_solicitud(sesion, solicitud)
-            # obtencion de la respuesta
             respuesta = AprobacionRespuesta.model_validate(decision)
     except IntegrityError as error:
-        # manejo d eerrores de la base
         if getattr(error.orig, "sqlstate", None) in {"23503", "23505"}:
             raise HTTPException(status_code=409, detail="No se pudo aprobar: revisa las referencias o decisiones existentes.") from None
         raise

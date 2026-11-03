@@ -1,6 +1,8 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from app.modules.vacaciones.ajustes.router import router as ajustes_router
+# se añadio una nueva ruta para el nuevo archivo creado
 from app.modules.diagnostico.router import router as diagnostico_router
 from app.modules.vacaciones.calculos.router import router as calculo_router
 
@@ -42,15 +44,15 @@ def crear_app(configuracion: Configuracion | None = None) -> FastAPI:
         title="API de Vacaciones",
         version="0.1.0",
         description=(
-            "Consultas de vacaciones. "
-            "Registro, aprobación y cálculos pendientes."
+            "Gestión de solicitudes, feriados y consultas de saldos por período. "
+            "Reservas, anticipos y aprobación final con descuento de saldo."
         ),
         lifespan=produccion_app,
     )
 
     # Dirección común para las rutas del módulo.
     prefijo = "/api/v1/vacaciones"
-    # las rutas con el prefijo    
+    # las rutas con el prefijo
     aplicacion.include_router(diagnostico_router, prefix=prefijo)
     aplicacion.include_router(calculo_router, prefix=prefijo)
     aplicacion.include_router(saldo_router, prefix=prefijo)
@@ -58,6 +60,7 @@ def crear_app(configuracion: Configuracion | None = None) -> FastAPI:
     aplicacion.include_router(aprobacion_router, prefix=prefijo)
     aplicacion.include_router(feriado_router, prefix=prefijo)
     aplicacion.include_router(permiso_router, prefix=prefijo)
+    aplicacion.include_router(ajustes_router, prefix=prefijo)
 
     return aplicacion
 

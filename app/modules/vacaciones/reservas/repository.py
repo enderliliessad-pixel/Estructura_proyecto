@@ -18,5 +18,5 @@ async def consultar_reservas(sesion: AsyncSession, id_solicitud: int) -> list[Re
 
 # funcion para consultar todo lo que sigue apartado para el trabajador
 async def consultar_reservas_activas(sesion: AsyncSession, id_empleado: int) -> list[Reserva]:
-    consulta = select(Reserva).where(Reserva.id_empleado == id_empleado, Reserva.estado == "ACTIVA")
+    consulta = select(Reserva).where(Reserva.id_empleado == id_empleado, Reserva.estado == "ACTIVA", Reserva.ambito == "VACACIONES")
     return list((await sesion.scalars(consulta)).all())

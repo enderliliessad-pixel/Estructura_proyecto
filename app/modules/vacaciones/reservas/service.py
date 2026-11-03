@@ -6,6 +6,7 @@ from app.modules.vacaciones.reservas.model import Reserva, Descuento
 from app.modules.vacaciones.reservas.repository import bloquear_saldos, consultar_reservas
 from app.modules.vacaciones.solicitudes.repository import consultar_cruce, consultar_pendiente_sin_reserva
 from app.modules.vacaciones.saldos.service import obtener_resumen_saldo, distribuir_dias
+from app.modules.vacaciones.permisos.repository import consultar_cruce_con_permisos
 
 # funcion para comprobar fechas y pendientes antiguos antes de apartar nuevos dias
 async def validar_solicitud_reservable(sesion, solicitud, conciliacion=False):
@@ -13,6 +14,11 @@ async def validar_solicitud_reservable(sesion, solicitud, conciliacion=False):
                                   solicitud.fecha_fin, solicitud.id_solicitud)
     if cruce is not None:
         raise HTTPException(status_code=409, detail=f"Las fechas se cruzan con la solicitud {cruce}.")
+    permiso = await consultar_cruce_con_permisos(
+        sesion, solicitud.id_empleado, solicitud.fecha_inicio, solicitud.fecha_fin,
+    )
+    if permiso is not None:
+        raise HTTPException(status_code=409, detail=f"Las fechas coinciden con el permiso por horas {permiso}.")
     # la conciliacion procesa un registro a la vez; las altas normales esperan a que termine
     if not conciliacion:
         pendiente = await consultar_pendiente_sin_reserva(sesion, solicitud.id_empleado, solicitud.id_solicitud)

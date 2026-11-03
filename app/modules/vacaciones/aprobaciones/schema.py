@@ -8,6 +8,11 @@ class AprobacionRespuesta(BaseModel):
     # para que la web pueda leerlo como tipo json gracias al from_attributes=True
     model_config = ConfigDict(from_attributes=True)
     # estructura del json con los siguientes atributos
+    id_empleado: int | None = None
+    id_permiso: int | None = None
+    tipo_intervencion: str = "DECISION"
+    id_solicitud_nueva: int | None = None
+    id_permiso_nuevo: int | None = None
     id_aprobacion: int
     id_solicitud: int | None
     id_aprobador: int | None
@@ -18,16 +23,14 @@ class AprobacionRespuesta(BaseModel):
 
 # datos necesarios para registrar el rechazo de una solicitud
 class RechazoCrear(BaseModel):
-    # Prohíbe campos adicionales y limpia espacios en blanco en strings
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
     id_aprobador: int = Field(strict=True, ge=1, le=9223372036854775807)
-    # Comentario u observación obligatoria de la aprobación
     observacion: str = Field(min_length=1)
+
 
 # datos para registrar la aprobacion final de talento humano
 class AprobacionCrear(BaseModel):
-    # Prohíbe campos adicionales y limpia espacios en blanco en strings
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     id_aprobador: int = Field(strict=True, ge=1, le=9223372036854775807)
-    # Comentario u observación obligatoria de la aprobación
     observacion: str = Field(min_length=1)

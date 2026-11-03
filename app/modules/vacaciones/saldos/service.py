@@ -17,6 +17,7 @@ from app.modules.vacaciones.saldos.repository import (
 )
 from app.modules.vacaciones.saldos.schema import SaldoRespuesta
 from app.modules.vacaciones.reservas.repository import consultar_reservas_activas
+from app.modules.vacaciones.permisos.repository import consultar_reservas_horas
 from app.modules.vacaciones.saldos.model import Saldo
 from app.modules.vacaciones.saldos.repository import consultar_datos_empleado, insertar_periodos
 from app.modules.vacaciones.saldos.schema import GeneracionPeriodosCrear, GeneracionPeriodosRespuesta
@@ -31,10 +32,13 @@ async def obtener_saldos_por_empleado(
     saldos = await consultar_saldos_por_empleado(sesion, id_empleado)
     # el return transforma los modelos de base la base de datos en esquemas Json que la web sabe leer
     reservas = await consultar_reservas_activas(sesion, id_empleado)
+    reservas_horas = await consultar_reservas_horas(sesion, id_empleado)
     respuestas = []
     for saldo in saldos:
         respuesta = SaldoRespuesta.model_validate(saldo)
-        respuesta.dias_reservados = sum((r.dias_reservados for r in reservas if r.id_saldo == saldo.id_saldo), Decimal("0.00"))
+        respuesta.dias_reservados_vacaciones = sum((r.dias_reservados for r in reservas if r.id_saldo == saldo.id_saldo), Decimal("0.00"))
+        respuesta.dias_reservados_horas = sum((r.dias_reservados for r in reservas_horas if r.id_saldo == saldo.id_saldo), Decimal("0.00"))
+        respuesta.dias_reservados = respuesta.dias_reservados_vacaciones + respuesta.dias_reservados_horas
         respuesta.dias_libres = max(Decimal("0.00"), (saldo.dias_disponibles or Decimal("0.00")) - respuesta.dias_reservados)
         respuestas.append(respuesta)
     return respuestas
@@ -79,10 +83,13 @@ async def obtener_resumen_saldo(sesion: AsyncSession, id_empleado: int) -> Resum
     futuros = [s for s in saldos if s.fecha_acreditacion > hoy]
     # las reservas se consultan juntas para evitar una consulta adicional por periodo
     reservas = await consultar_reservas_activas(sesion, id_empleado)
+    reservas_horas = await consultar_reservas_horas(sesion, id_empleado)
     respuestas = {}
     for saldo in saldos:
         respuesta = SaldoRespuesta.model_validate(saldo)
-        respuesta.dias_reservados = sum((r.dias_reservados for r in reservas if r.id_saldo == saldo.id_saldo), Decimal("0.00"))
+        respuesta.dias_reservados_vacaciones = sum((r.dias_reservados for r in reservas if r.id_saldo == saldo.id_saldo), Decimal("0.00"))
+        respuesta.dias_reservados_horas = sum((r.dias_reservados for r in reservas_horas if r.id_saldo == saldo.id_saldo), Decimal("0.00"))
+        respuesta.dias_reservados = respuesta.dias_reservados_vacaciones + respuesta.dias_reservados_horas
         if respuesta.dias_reservados > saldo.dias_disponibles:
             raise HTTPException(status_code=409, detail=f"Las reservas del saldo {saldo.id_saldo} superan su disponibilidad.")
         respuesta.dias_libres = saldo.dias_disponibles - respuesta.dias_reservados
@@ -99,7 +106,8 @@ async def obtener_resumen_saldo(sesion: AsyncSession, id_empleado: int) -> Resum
     return ResumenSaldoRespuesta(
         id_empleado=id_empleado, fecha_consulta=hoy,
         total_disponible=sum((respuestas[s.id_saldo].dias_libres for s in acreditados), Decimal("0.00")),
-        total_reservado=sum((r.dias_reservados for r in reservas), Decimal("0.00")),
+        total_reservado=sum((r.dias_reservados for r in reservas + reservas_horas), Decimal("0.00")),
+        total_reservado_por_horas=sum((r.dias_reservados for r in reservas_horas), Decimal("0.00")),
         total_anticipable=sum((respuestas[s.id_saldo].dias_anticipables for s in futuros), Decimal("0.00")),
         periodos_acreditados=[respuestas[s.id_saldo] for s in acreditados],
         periodos_no_acreditados=[respuestas[s.id_saldo] for s in futuros],

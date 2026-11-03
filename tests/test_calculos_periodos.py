@@ -17,6 +17,8 @@ from app.modules.vacaciones.saldos.router import router as saldos
 from app.modules.vacaciones.solicitudes.router import router as solicitudes
 from app.modules.vacaciones.saldos import service as saldos_service
 from app.modules.vacaciones.aprobaciones.router import router as aprobaciones
+from app.modules.vacaciones.permisos.router import router as permisos
+from app.modules.vacaciones.ajustes.router import router as ajustes
 
 
 @pytest.fixture
@@ -40,17 +42,27 @@ def db(monkeypatch):
                 (10,1,'Actual',15,0,15,'2024-11-15','2025-11-14','2025-11-15'),
                 (30,1,'Futuro',15,0,15,'2025-11-15','2026-11-14','2026-11-15')''',
                 '''CREATE TABLE vacaciones.solicitudes (id_solicitud INTEGER PRIMARY KEY AUTOINCREMENT, id_empleado BIGINT, tipo TEXT, fecha_inicio DATE, fecha_fin DATE, dias_solicitados NUMERIC, horas_solicitadas NUMERIC, motivo TEXT, estado TEXT, fecha_solicitud TIMESTAMP, reserva_gestionada BOOLEAN NOT NULL DEFAULT FALSE)''',
-                '''CREATE TABLE vacaciones.aprobaciones (id_aprobacion INTEGER PRIMARY KEY, id_solicitud BIGINT, id_aprobador BIGINT, fecha TIMESTAMP, decision TEXT, observacion TEXT)''',
-                'CREATE TABLE vacaciones.descuentos_por_periodo (id_descuento INTEGER PRIMARY KEY, id_empleado BIGINT, id_solicitud BIGINT, id_saldo BIGINT, dias_descontados NUMERIC, es_anticipo BOOLEAN, fecha_registro TIMESTAMP, UNIQUE(id_solicitud,id_saldo))',
-                '''CREATE TABLE vacaciones.reservas_por_periodo (id_reserva INTEGER PRIMARY KEY, id_empleado BIGINT, id_solicitud BIGINT, id_saldo BIGINT, dias_reservados NUMERIC, es_anticipo BOOLEAN, estado TEXT, fecha_registro TIMESTAMP, fecha_cierre TIMESTAMP)''',
+                '''CREATE TABLE vacaciones.aprobaciones (id_aprobacion INTEGER PRIMARY KEY, id_solicitud BIGINT, id_aprobador BIGINT, fecha TIMESTAMP, decision TEXT, observacion TEXT,
+                id_empleado BIGINT, id_permiso BIGINT, tipo_intervencion TEXT NOT NULL DEFAULT 'DECISION',
+                id_solicitud_nueva BIGINT, id_permiso_nuevo BIGINT, antes JSON, despues JSON)''',
+                """CREATE TABLE vacaciones.descuentos_por_periodo (id_descuento INTEGER PRIMARY KEY,
+                id_empleado BIGINT, id_solicitud BIGINT, id_saldo BIGINT, dias_descontados NUMERIC,
+                es_anticipo BOOLEAN, fecha_registro TIMESTAMP, id_permiso BIGINT,
+                tipo_movimiento TEXT NOT NULL DEFAULT 'DESCUENTO', id_descuento_origen BIGINT, id_aprobacion BIGINT)""",
+                '''CREATE TABLE vacaciones.reservas_por_periodo (id_reserva INTEGER PRIMARY KEY, id_empleado BIGINT, id_solicitud BIGINT, id_saldo BIGINT, dias_reservados NUMERIC, es_anticipo BOOLEAN, estado TEXT, fecha_registro TIMESTAMP, fecha_cierre TIMESTAMP, ambito TEXT NOT NULL DEFAULT 'VACACIONES', id_permiso_cambio BIGINT, id_permiso_cierre BIGINT)''',
                 'CREATE TABLE vacaciones.responsables_talento_humano (id_empleado INTEGER PRIMARY KEY, activo BOOLEAN)',
                 'INSERT INTO vacaciones.responsables_talento_humano VALUES (2,TRUE)',
+                '''CREATE TABLE vacaciones.permisos (id_permiso INTEGER PRIMARY KEY, id_empleado BIGINT, fecha DATE,
+                hora_inicio TIME, hora_fin TIME, total_horas NUMERIC, motivo TEXT, estado TEXT,
+                total_minutos INTEGER, gestionado BOOLEAN NOT NULL DEFAULT FALSE, observacion TEXT,
+                fecha_registro TIMESTAMP, fecha_cierre TIMESTAMP, id_aprobador BIGINT, observacion_decision TEXT,
+                minutos_restantes_antes INTEGER, minutos_restantes_despues INTEGER, dias_convertidos INTEGER)''',
             ]:
                 await c.execute(text(sql))
     asyncio.run(setup())
     monkeypatch.setattr(saldos_service, 'fecha_actual', lambda: date(2026,10,27))
     app = FastAPI()
-    for r in (calculos,saldos,solicitudes,aprobaciones): app.include_router(r)
+    for r in (calculos,saldos,solicitudes,aprobaciones,permisos,ajustes): app.include_router(r)
     async def sesion():
         async with factory() as s: yield s
     app.dependency_overrides[obtener_sesion] = sesion

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, String, Text
+from sqlalchemy import BigInteger, DateTime, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -17,5 +17,14 @@ class Aprobacion(Base):
     fecha: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     decision: Mapped[str | None] = mapped_column(String(50), nullable=True)
     observacion: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Las decisiones y las intervenciones comparten el mismo historial.
+    id_empleado: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    id_permiso: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    tipo_intervencion: Mapped[str] = mapped_column(String(20), default="DECISION")
+    id_solicitud_nueva: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    id_permiso_nuevo: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    antes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    despues: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
 # uso de mapped para definir el tipo de dato que va a tener
 # mapped_column sirve para definir reglas de esa columna, como si es clave primaria o nulo, etc.
