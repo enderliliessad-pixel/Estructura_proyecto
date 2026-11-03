@@ -13,6 +13,7 @@ from app.modules.vacaciones.aprobaciones.repository import es_responsable_talent
 from app.modules.vacaciones.calculos.service import calcular_dias_vacaciones
 from app.modules.vacaciones.permisos.repository import consultar_reservas_horas
 from app.modules.vacaciones.reservas.repository import consultar_reservas_activas
+from app.modules.vacaciones.permisos.repository import consultar_reservas_horas
 from app.modules.vacaciones.saldos.model import Saldo
 from app.modules.vacaciones.saldos.repository import (
     consultar_datos_empleado,

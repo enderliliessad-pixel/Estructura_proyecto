@@ -1,8 +1,6 @@
 from typing import Annotated
-
 from fastapi import APIRouter, Depends, Path
 from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.database import obtener_sesion
 from app.modules.vacaciones.aprobaciones.schema import AprobacionCrear, RechazoCrear
 from app.modules.vacaciones.permisos.schema import (

@@ -27,6 +27,5 @@ class Aprobacion(Base):
     antes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     despues: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
-
 # uso de mapped para definir el tipo de dato que va a tener
 # mapped_column sirve para definir reglas de esa columna, como si es clave primaria o nulo, etc.

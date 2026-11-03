@@ -1,5 +1,40 @@
 from datetime import date, datetime, time
 from decimal import Decimal
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class PermisoDatos(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    fecha: date
+    hora_inicio: time
+    hora_fin: time
+    motivo: str = Field(min_length=1)
+
+    @field_validator("hora_inicio", "hora_fin")
+    @classmethod
+    def validar_hora_local(cls, valor: time) -> time:
+        if valor.tzinfo is not None or valor.second or valor.microsecond:
+            raise ValueError("Usa horas locales HH:MM, sin zona horaria ni segundos distintos de cero.")
+        return valor
+
+    @model_validator(mode="after")
+    def validar_intervalo(self):
+        if self.hora_fin <= self.hora_inicio:
+            raise ValueError("hora_fin debe ser posterior a hora_inicio dentro de la misma fecha.")
+        return self
+
+
+class PermisoCrear(PermisoDatos):
+    id_empleado: int = Field(strict=True, ge=1, le=9223372036854775807)
+
+
+class PermisoActualizar(PermisoDatos):
+    pass
+
+
+class ConciliacionPermisoCrear(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id_responsable: int = Field(strict=True, ge=1, le=9223372036854775807)
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
