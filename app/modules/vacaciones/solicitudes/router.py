@@ -1,29 +1,35 @@
-from app.modules.vacaciones.solicitudes.service import conciliar_reserva_solicitud
-from app.modules.vacaciones.reservas.service import obtener_historial_reservas
-from app.modules.vacaciones.reservas.schema import ReservaRespuesta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import obtener_sesion
-from app.modules.vacaciones.solicitudes.schema import SolicitudRespuesta, SolicitudActualizar, SolicitudCrear
+from app.modules.vacaciones.reservas.schema import ReservaRespuesta
+from app.modules.vacaciones.reservas.service import obtener_historial_reservas
+from app.modules.vacaciones.solicitudes.schema import (
+    SolicitudActualizar,
+    SolicitudCrear,
+    SolicitudRespuesta,
+)
 from app.modules.vacaciones.solicitudes.service import (
-    obtener_solicitudes_por_empleado, actualizar_solicitud,
-    crear_solicitud,
+    actualizar_solicitud,
     cancelar_solicitud,
+    conciliar_reserva_solicitud,
+    crear_solicitud,
     obtener_solicitud_por_id,
+    obtener_solicitudes_por_empleado,
 )
 
 # ruta para conectar con el main y uso de prefix para saber la ruta de este controlador
 router = APIRouter(
-    prefix="/solicitudes", 
-    tags=["Solicitudes"]
+    prefix="/solicitudes",
+    tags=["Solicitudes"],
 )
+
 
 # solo acepta peticiones de revision, lectura o obtencion de datos.
 @router.get(
-     # se solicita el id del empleado
+    # se solicita el id del empleado
     "/{id_empleado}",
     # indicamos que los datos deben tener el formato de la lista
     response_model=list[SolicitudRespuesta],
@@ -36,9 +42,9 @@ router = APIRouter(
 )
 
 # funcion async para indicar que el empleado tiene ue tener un numero mayor o igual 1 y menor o igual al otro
+# abrimos una sesion a traves de la funcion y decimos que va a enviar una lista
 async def consultar_solicitudes(
     id_empleado: Annotated[int, Path(ge=1, le=9223372036854775807)],
-    # abrimos una sesion a traves de la funcion y decimos que va a enviar una lista
     sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
 ) -> list[SolicitudRespuesta]:
     # Se pasa el id del empleado y la sesio
@@ -63,12 +69,13 @@ async def consultar_solicitudes(
     },
 )
 # funcion async para registrar la solicitud con los datos
+# devolvera una respuesta a la solicitud
 async def registrar_solicitud(
     datos: SolicitudCrear,
     sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
-    # devolvera una respuesta a la solicitud
 ) -> SolicitudRespuesta:
     return await crear_solicitud(sesion, datos)
+
 
 # peticion para consultar el detalle de una solicitud
 @router.get(
@@ -84,6 +91,7 @@ async def consultar_detalle_solicitud(
     sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
 ) -> SolicitudRespuesta:
     return await obtener_solicitud_por_id(sesion, id_solicitud)
+
 
 # peticion para actualizar fechas o motivos
 @router.put(
@@ -132,15 +140,27 @@ async def cancelar_solicitud_pendiente(
 ) -> SolicitudRespuesta:
     return await cancelar_solicitud(sesion, id_solicitud)
 
+
 # ruta para consultar el historial de reservas sin modificarlo
-@router.get("/detalle/{id_solicitud}/reservas", response_model=list[ReservaRespuesta])
-async def consultar_historial_reservas(id_solicitud: Annotated[int, Path(ge=1, le=9223372036854775807)],
-                                     sesion: Annotated[AsyncSession, Depends(obtener_sesion)]):
+@router.get(
+    "/detalle/{id_solicitud}/reservas",
+    response_model=list[ReservaRespuesta],
+)
+async def consultar_historial_reservas(
+    id_solicitud: Annotated[int, Path(ge=1, le=9223372036854775807)],
+    sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
+) -> list[ReservaRespuesta]:
     return await obtener_historial_reservas(sesion, id_solicitud)
 
+
 # ruta para incorporar pendientes antiguos despues de revisar su documento
-@router.post("/detalle/{id_solicitud}/reserva", response_model=SolicitudRespuesta,
-             summary="Conciliar la reserva de una solicitud pendiente antigua")
-async def conciliar_reserva(id_solicitud: Annotated[int, Path(ge=1, le=9223372036854775807)],
-                           sesion: Annotated[AsyncSession, Depends(obtener_sesion)]):
+@router.post(
+    "/detalle/{id_solicitud}/reserva",
+    response_model=SolicitudRespuesta,
+    summary="Conciliar la reserva de una solicitud pendiente antigua",
+)
+async def conciliar_reserva(
+    id_solicitud: Annotated[int, Path(ge=1, le=9223372036854775807)],
+    sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
+) -> SolicitudRespuesta:
     return await conciliar_reserva_solicitud(sesion, id_solicitud)

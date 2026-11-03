@@ -2,9 +2,10 @@ from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field
 
-# esquema para verificar el formato 
+
+# esquema para verificar el formato
 class FeriadoRespuesta(BaseModel):
-    # se va a configurar el esquema 
+    # se va a configurar el esquema
     # para que la web pueda leerlo como tipo json gracias al from_attributes=True
     model_config = ConfigDict(from_attributes=True)
     # estructura del json con los siguientes atributos
@@ -23,15 +24,18 @@ class FeriadoDatos(BaseModel):
     descripcion: str = Field(min_length=1, max_length=200)
     tipo: str = Field(min_length=1, max_length=100)
 
+
 # clase para validar los datos al crear un feriado
 # hereda la fecha, descripcion y tipo de FeriadoDatos
 class FeriadoCrear(FeriadoDatos):
     estado: bool = Field(default=True, strict=True)
 
+
 # clase para validar los datos al actualizar un feriado
 class FeriadoActualizar(FeriadoDatos):
     # reemplaza fecha, descripción y tipo; el estado se cambia por separado
     pass
+
 
 # clase para validar el cambio de estado de un feriado
 class FeriadoEstado(BaseModel):

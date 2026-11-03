@@ -5,21 +5,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import obtener_sesion
 from app.modules.vacaciones.feriados.schema import (
-    FeriadoRespuesta, FeriadoCrear, FeriadoActualizar, FeriadoEstado,
+    FeriadoActualizar,
+    FeriadoCrear,
+    FeriadoEstado,
+    FeriadoRespuesta,
 )
 from app.modules.vacaciones.feriados.service import (
-    obtener_feriados,
-    obtener_feriado_por_id,
-    crear_feriado,
     actualizar_feriado,
     cambiar_estado_feriado,
+    crear_feriado,
+    obtener_feriado_por_id,
+    obtener_feriados,
 )
 
 # ruta para conectar con el main y uso de prefix para saber la ruta de este controlador
 router = APIRouter(
     prefix="/feriados",
-    tags=["Feriados"]
+    tags=["Feriados"],
 )
+
 
 # solo acepta peticiones de revision, lectura o obtencion de datos
 @router.get(
@@ -40,7 +44,8 @@ async def listar_feriados(
 ) -> list[FeriadoRespuesta]:
     return await obtener_feriados(sesion)
 
-# Documentacion para ver un feriado por su id 
+
+# Documentacion para ver un feriado por su id
 @router.get(
     "/{id_feriado}",
     response_model=FeriadoRespuesta,
@@ -53,6 +58,7 @@ async def consultar_detalle_feriado(
     sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
 ) -> FeriadoRespuesta:
     return await obtener_feriado_por_id(sesion, id_feriado)
+
 
 # Documentacion para regitrar un feriado
 @router.post(
@@ -73,6 +79,7 @@ async def registrar_feriado(
 ) -> FeriadoRespuesta:
     return await crear_feriado(sesion, datos)
 
+
 # Documentacion para editar un feriado
 @router.put(
     "/{id_feriado}",
@@ -92,6 +99,7 @@ async def editar_feriado(
     sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
 ) -> FeriadoRespuesta:
     return await actualizar_feriado(sesion, id_feriado, datos)
+
 
 # Documentacion para ver un activar un feriado o no
 @router.patch(

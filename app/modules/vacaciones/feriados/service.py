@@ -1,18 +1,21 @@
 from fastapi import HTTPException
-
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.vacaciones.feriados.model import Feriado
 from app.modules.vacaciones.feriados.repository import (
-    consultar_feriados,
-    consultar_feriado_por_id,
     consultar_feriado_para_actualizar,
-    insertar_feriado,
+    consultar_feriado_por_id,
+    consultar_feriados,
     guardar_cambios_feriado,
+    insertar_feriado,
 )
 from app.modules.vacaciones.feriados.schema import (
-    FeriadoRespuesta, FeriadoCrear, FeriadoActualizar, FeriadoEstado,
+    FeriadoActualizar,
+    FeriadoCrear,
+    FeriadoEstado,
+    FeriadoRespuesta,
 )
+
 
 # funcion asyn para obtener los feriados, va a devolver una lista
 # se guardara la consulta en feriado
@@ -20,6 +23,7 @@ from app.modules.vacaciones.feriados.schema import (
 async def obtener_feriados(sesion: AsyncSession) -> list[FeriadoRespuesta]:
     feriados = await consultar_feriados(sesion)
     return [FeriadoRespuesta.model_validate(feriado) for feriado in feriados]
+
 
 # funcion para obtener el feriado por su id
 async def obtener_feriado_por_id(
@@ -30,6 +34,7 @@ async def obtener_feriado_por_id(
         raise HTTPException(status_code=404, detail="El feriado no existe.")
     return FeriadoRespuesta.model_validate(feriado)
 
+
 # funcion para crear un feriado
 async def crear_feriado(sesion: AsyncSession, datos: FeriadoCrear) -> FeriadoRespuesta:
     async with sesion.begin():
@@ -37,6 +42,7 @@ async def crear_feriado(sesion: AsyncSession, datos: FeriadoCrear) -> FeriadoRes
         feriado = await insertar_feriado(sesion, feriado)
         respuesta = FeriadoRespuesta.model_validate(feriado)
     return respuesta
+
 
 # funcion para actualizar un feriado
 async def actualizar_feriado(
@@ -53,6 +59,7 @@ async def actualizar_feriado(
         feriado = await guardar_cambios_feriado(sesion, feriado)
         respuesta = FeriadoRespuesta.model_validate(feriado)
     return respuesta
+
 
 # funcion para cambiar el estado de un feriado
 async def cambiar_estado_feriado(

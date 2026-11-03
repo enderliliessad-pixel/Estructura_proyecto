@@ -3,9 +3,10 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-# esquema para verificar el formato 
+
+# esquema para verificar el formato
 class SaldoRespuesta(BaseModel):
-    # se va a configurar el esquema 
+    # se va a configurar el esquema
     # para que la web pueda leerlo como tipo json gracias al from_attributes=True
     model_config = ConfigDict(from_attributes=True)
     # estructura del json con los siguientes atributos
@@ -18,11 +19,14 @@ class SaldoRespuesta(BaseModel):
 
     # disponibles conserva el saldo contable; libres excluye lo que ya esta reservado
     dias_reservados: Decimal = Decimal("0.00")
+    dias_reservados_vacaciones: Decimal = Decimal("0.00")
+    dias_reservados_horas: Decimal = Decimal("0.00")
     dias_libres: Decimal = Decimal("0.00")
     dias_anticipables: Decimal = Decimal("0.00")
     fecha_inicio_periodo: date | None = None
     fecha_fin_periodo: date | None = None
     fecha_acreditacion: date | None = None
+
 
 # clase para definir la respuesta del resumen de saldo de un empleado
 class ResumenSaldoRespuesta(BaseModel):
@@ -30,9 +34,11 @@ class ResumenSaldoRespuesta(BaseModel):
     fecha_consulta: date
     total_disponible: Decimal
     total_reservado: Decimal = Decimal("0.00")
+    total_reservado_por_horas: Decimal = Decimal("0.00")
     total_anticipable: Decimal = Decimal("0.00")
     periodos_acreditados: list[SaldoRespuesta]
     periodos_no_acreditados: list[SaldoRespuesta]
+
 
 # clase para mostrar cuanto se tomaria de un saldo sin realizar el descuento
 class DescuentoPrevisto(BaseModel):
@@ -42,6 +48,7 @@ class DescuentoPrevisto(BaseModel):
     dias_a_descontar: Decimal
     saldo_resultante: Decimal
     es_anticipo: bool = False
+
 
 # clase para mostrar si el saldo alcanza y como se repartirian los descuentos
 class PrevisionRespuesta(BaseModel):
@@ -55,9 +62,10 @@ class PrevisionRespuesta(BaseModel):
     dias_sin_cobertura: Decimal
     descuentos: list[DescuentoPrevisto]
     advertencia: str = (
-       "Previsión con días libres y hasta 15 días anticipados del período en curso. "
+        "Previsión con días libres y hasta 15 días anticipados del período en curso. "
         "No reserva ni descuenta; al registrar se validan saldo, cruces y máximo de acumulados."
     )
+
 
 # fecha_desde permite recuperar periodos faltantes solo desde un inicio revisado
 class GeneracionPeriodosCrear(BaseModel):

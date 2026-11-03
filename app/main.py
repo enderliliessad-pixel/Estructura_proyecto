@@ -1,17 +1,19 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from app.modules.diagnostico.router import router as diagnostico_router
-from app.modules.vacaciones.calculos.router import router as calculo_router
 
 from app.core.config import Configuracion, obtener_configuracion
-from app.core.database import crear_sesiones, crear_conexion
+from app.core.database import crear_conexion, crear_sesiones
+from app.modules.diagnostico.router import router as diagnostico_router
+from app.modules.vacaciones.ajustes.router import router as ajustes_router
+from app.modules.vacaciones.aprobaciones.router import router as aprobacion_router
+from app.modules.vacaciones.calculos.router import router as calculo_router
+from app.modules.vacaciones.feriados.router import router as feriado_router
+from app.modules.vacaciones.historicos.router import router as historicos_router
+from app.modules.vacaciones.permisos.router import router as permiso_router
+from app.modules.vacaciones.saldos.router import router as saldo_router
+from app.modules.vacaciones.solicitudes.router import router as solicitud_router
 
-from app.modules.vacaciones.aprobaciones.router import (router as aprobacion_router,)
-from app.modules.vacaciones.feriados.router import (router as feriado_router,)
-from app.modules.vacaciones.permisos.router import (router as permiso_router,)
-from app.modules.vacaciones.saldos.router import (router as saldo_router,)
-from app.modules.vacaciones.solicitudes.router import (router as solicitud_router,)
 
 # crearmos una funcion que traiga la configuracion o nada si no resive datos.
 def crear_app(configuracion: Configuracion | None = None) -> FastAPI:
@@ -37,20 +39,21 @@ def crear_app(configuracion: Configuracion | None = None) -> FastAPI:
         finally:
 
             await conexion.dispose()
+
     # interfaz visual del fastAPI
     aplicacion = FastAPI(
         title="API de Vacaciones",
         version="0.1.0",
         description=(
-            "Consultas de vacaciones. "
-            "Registro, aprobación y cálculos pendientes."
+            "Gestión de solicitudes, feriados y consultas de saldos por período. "
+            "Reservas, anticipos y aprobación final con descuento de saldo."
         ),
         lifespan=produccion_app,
     )
 
     # Dirección común para las rutas del módulo.
     prefijo = "/api/v1/vacaciones"
-    # las rutas con el prefijo    
+    # las rutas con el prefijo
     aplicacion.include_router(diagnostico_router, prefix=prefijo)
     aplicacion.include_router(calculo_router, prefix=prefijo)
     aplicacion.include_router(saldo_router, prefix=prefijo)
@@ -58,6 +61,9 @@ def crear_app(configuracion: Configuracion | None = None) -> FastAPI:
     aplicacion.include_router(aprobacion_router, prefix=prefijo)
     aplicacion.include_router(feriado_router, prefix=prefijo)
     aplicacion.include_router(permiso_router, prefix=prefijo)
+    aplicacion.include_router(ajustes_router, prefix=prefijo)
+
+    aplicacion.include_router(historicos_router, prefix=prefijo)
 
     return aplicacion
 

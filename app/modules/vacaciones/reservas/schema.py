@@ -1,6 +1,8 @@
 from datetime import datetime
 from decimal import Decimal
+
 from pydantic import BaseModel, ConfigDict
+
 
 # esquema para consultar las reservas activas y el historial de sus cambios
 class ReservaRespuesta(BaseModel):

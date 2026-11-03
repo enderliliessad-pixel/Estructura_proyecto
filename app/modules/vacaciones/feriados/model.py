@@ -5,6 +5,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
+
 # creamos una clase que conecte con la base de datos
 class Feriado(Base):
     # indicamos que la tabla es feriados dentro del esquema vacaciones
@@ -16,5 +17,7 @@ class Feriado(Base):
     descripcion: Mapped[str | None] = mapped_column(String(200), nullable=True)
     tipo: Mapped[str | None] = mapped_column(String(100), nullable=True)
     estado: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+
+
 # uso de mapped para definir el tipo de dato que va a tener
 # mapped_column sirve para definir reglas de esa columna, como si es clave primaria o nulo, etc.

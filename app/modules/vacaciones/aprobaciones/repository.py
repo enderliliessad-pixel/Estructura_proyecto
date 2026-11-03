@@ -3,10 +3,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.vacaciones.aprobaciones.model import Aprobacion
 
+
 # funcion asyn para aceptar varias consultas
 # recibe la sesion para conectar con la base y busca la id de la solicitud
 async def consultar_aprobaciones_por_solicitud(
-    sesion: AsyncSession, id_solicitud: int
+    sesion: AsyncSession,
+    id_solicitud: int,
     # va a devolver una lista
 ) -> list[Aprobacion]:
     # como el nombre dice, esta es la consulta con la base, seleccionamos de la tabla aprobaciones
@@ -33,14 +35,19 @@ async def existe_aprobador(sesion: AsyncSession, id_aprobador: int) -> bool:
 
 
 # guardamos la decisión dentro de la transacción que controla el servicio
-async def insertar_aprobacion(sesion: AsyncSession, aprobacion: Aprobacion) -> Aprobacion:
+async def insertar_aprobacion(
+    sesion: AsyncSession, aprobacion: Aprobacion
+) -> Aprobacion:
     sesion.add(aprobacion)
     await sesion.flush()
     await sesion.refresh(aprobacion)
     return aprobacion
 
+
 # funcion para comprobar que el empleado esta habilitado como responsable de talento humano
 async def es_responsable_talento_humano(sesion: AsyncSession, id_empleado: int) -> bool:
-    consulta = text("SELECT EXISTS (SELECT 1 FROM vacaciones.responsables_talento_humano "
-                    "WHERE id_empleado = :id AND activo = true)")
+    consulta = text(
+        "SELECT EXISTS (SELECT 1 FROM vacaciones.responsables_talento_humano "
+        "WHERE id_empleado = :id AND activo = true)"
+    )
     return bool(await sesion.scalar(consulta, {"id": id_empleado}))

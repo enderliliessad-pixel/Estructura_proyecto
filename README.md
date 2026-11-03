@@ -1,3 +1,16 @@
+## Versión integrada de Vacaciones
+
+Esta entrega incorpora el bloque de históricos y unifica el estilo de los módulos.
+Consulta `CAMBIOS_INTEGRACION_ESTILO.md` para revisar los archivos y las comprobaciones.
+
+Si la base llega hasta SQL 05, ejecuta `sql/06_unificacion_desde_05.sql` y después
+`sql/07_apertura_historica.sql`. Si ya aplicaste el 06 unificado, ejecuta el 07.
+Si ambos ya están aplicados, esta revisión de estilo no requiere otro SQL.
+
+Para probar la apertura utiliza `ejemplos/apertura_historica.json` con datos de prueba
+y sigue `CAMBIOS_HISTORICOS.md`. Arranque desde la raíz del proyecto con
+`python -m uvicorn app.main:app --reload`.
+
 # API de Vacaciones — ITQ Conecta
 
 Backend de consultas desarrollado con FastAPI, SQLAlchemy y PostgreSQL.

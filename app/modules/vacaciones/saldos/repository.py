@@ -1,7 +1,8 @@
-from sqlalchemy import select, table, column, BigInteger, Boolean, Date
+from sqlalchemy import BigInteger, Boolean, Date, column, select, table
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.vacaciones.saldos.model import Saldo
+
 
 # funcion para consultar el saldo y trae una lista
 async def consultar_saldos_por_empleado(
@@ -20,15 +21,20 @@ async def consultar_saldos_por_empleado(
     resultado = await sesion.scalars(consulta)
     return list(resultado.all())
 
+
 # consultamos Core sin modificar la fecha de ingreso ni el estado del empleado
 async def consultar_datos_empleado(sesion: AsyncSession, id_empleado: int):
     empleados = table(
-        "empleados", column("id_empleado", BigInteger),
-        column("fecha_ingreso", Date), column("estado", Boolean), schema="core",
+        "empleados",
+        column("id_empleado", BigInteger),
+        column("fecha_ingreso", Date),
+        column("estado", Boolean),
+        schema="core",
     )
     resultado = await sesion.execute(
-        select(empleados.c.fecha_ingreso, empleados.c.estado)
-        .where(empleados.c.id_empleado == id_empleado)
+        select(empleados.c.fecha_ingreso, empleados.c.estado).where(
+            empleados.c.id_empleado == id_empleado
+        )
     )
     return resultado.mappings().one_or_none()
 

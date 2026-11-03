@@ -1,23 +1,30 @@
 from datetime import datetime, timezone
-from app.modules.vacaciones.reservas.service import reservar_dias, liberar_reservas
 
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.vacaciones.aprobaciones.repository import (
+    consultar_aprobaciones_por_solicitud,
+)
+from app.modules.vacaciones.calculos.service import calcular_dias_solicitud
+from app.modules.vacaciones.reservas.service import liberar_reservas, reservar_dias
 from app.modules.vacaciones.solicitudes.model import Solicitud
-from app.modules.vacaciones.aprobaciones.repository import consultar_aprobaciones_por_solicitud
 from app.modules.vacaciones.solicitudes.repository import (
-    consultar_solicitudes_por_empleado,
-    consultar_solicitud_por_id,
-    bloquear_solicitud_y_empleado,
     bloquear_empleado,
+    bloquear_solicitud_y_empleado,
+    consultar_solicitud_por_id,
+    consultar_solicitudes_por_empleado,
     guardar_cambios_solicitud,
     insertar_solicitud,
 )
-from app.modules.vacaciones.calculos.service import calcular_dias_solicitud
-from app.modules.vacaciones.solicitudes.schema import SolicitudRespuesta, SolicitudCrear, SolicitudActualizar
+from app.modules.vacaciones.solicitudes.schema import (
+    SolicitudActualizar,
+    SolicitudCrear,
+    SolicitudRespuesta,
+)
+
 
 # funcion para obtener las solicitudes y devuelve una lista
 async def obtener_solicitudes_por_empleado(
@@ -27,6 +34,7 @@ async def obtener_solicitudes_por_empleado(
     solicitudes = await consultar_solicitudes_por_empleado(sesion, id_empleado)
     # el return transforma los modelos de base la base de datos en esquemas Json que la web sabe leer
     return [SolicitudRespuesta.model_validate(solicitud) for solicitud in solicitudes]
+
 
 # funcion para crear una nueva solicitud
 async def crear_solicitud(
@@ -59,6 +67,7 @@ async def crear_solicitud(
 
     return respuesta
 
+
 # funcion para obtener una asolicitud en especifico
 async def obtener_solicitud_por_id(
     sesion: AsyncSession, id_solicitud: int
@@ -67,6 +76,7 @@ async def obtener_solicitud_por_id(
     if solicitud is None:
         raise HTTPException(status_code=404, detail="La solicitud no existe.")
     return SolicitudRespuesta.model_validate(solicitud)
+
 
 # funcion para actualizar una solicitud
 async def actualizar_solicitud(
@@ -79,7 +89,8 @@ async def actualizar_solicitud(
             raise HTTPException(status_code=404, detail="La solicitud no existe.")
         if solicitud.tipo != "VACACIONES":
             raise HTTPException(
-                status_code=409, detail="Esta operación solo edita solicitudes de vacaciones."
+                status_code=409,
+                detail="Esta operación solo edita solicitudes de vacaciones.",
             )
         if solicitud.estado != "PENDIENTE":
             raise HTTPException(
@@ -88,7 +99,8 @@ async def actualizar_solicitud(
         decisiones = await consultar_aprobaciones_por_solicitud(sesion, id_solicitud)
         if decisiones:
             raise HTTPException(
-                status_code=409, detail="No se puede editar una solicitud con decisiones registradas."
+                status_code=409,
+                detail="No se puede editar una solicitud con decisiones registradas.",
             )
 
         dias = await calcular_dias_solicitud(sesion, datos)
@@ -116,16 +128,19 @@ async def cancelar_solicitud(
             raise HTTPException(status_code=404, detail="La solicitud no existe.")
         if solicitud.tipo != "VACACIONES":
             raise HTTPException(
-                status_code=409, detail="Esta operación solo cancela solicitudes de vacaciones."
+                status_code=409,
+                detail="Esta operación solo cancela solicitudes de vacaciones.",
             )
         if solicitud.estado != "PENDIENTE":
             raise HTTPException(
-                status_code=409, detail="Solo se pueden cancelar solicitudes pendientes."
+                status_code=409,
+                detail="Solo se pueden cancelar solicitudes pendientes.",
             )
         decisiones = await consultar_aprobaciones_por_solicitud(sesion, id_solicitud)
         if decisiones:
             raise HTTPException(
-                status_code=409, detail="No se puede cancelar una solicitud con decisiones registradas."
+                status_code=409,
+                detail="No se puede cancelar una solicitud con decisiones registradas.",
             )
 
         # liberamos lo apartado sin registrar consumo de dias
@@ -139,23 +154,45 @@ async def cancelar_solicitud(
 
 
 # funcion para incorporar una solicitud antigua al nuevo control de reservas
-async def conciliar_reserva_solicitud(sesion: AsyncSession, id_solicitud: int) -> SolicitudRespuesta:
+async def conciliar_reserva_solicitud(
+    sesion: AsyncSession, id_solicitud: int
+) -> SolicitudRespuesta:
     async with sesion.begin():
         solicitud = await bloquear_solicitud_y_empleado(sesion, id_solicitud)
         if solicitud is None:
             raise HTTPException(status_code=404, detail="La solicitud no existe.")
-        if solicitud.estado != "PENDIENTE" or solicitud.tipo != "VACACIONES" or solicitud.reserva_gestionada:
-            raise HTTPException(status_code=409, detail="Solo se concilian vacaciones pendientes antiguas sin reserva.")
+        if (
+            solicitud.estado != "PENDIENTE"
+            or solicitud.tipo != "VACACIONES"
+            or solicitud.reserva_gestionada
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Solo se concilian vacaciones pendientes antiguas sin reserva.",
+            )
         if await consultar_aprobaciones_por_solicitud(sesion, id_solicitud):
-            raise HTTPException(status_code=409, detail="Revisa las decisiones anteriores antes de conciliar.")
+            raise HTTPException(
+                status_code=409,
+                detail="Revisa las decisiones anteriores antes de conciliar.",
+            )
         # verificamos que el documento antiguo coincida con sus fechas y el calendario actual
         try:
-            datos = SolicitudActualizar(fecha_inicio=solicitud.fecha_inicio, fecha_fin=solicitud.fecha_fin,
-                                        dias_solicitados=solicitud.dias_solicitados, motivo=solicitud.motivo)
+            datos = SolicitudActualizar(
+                fecha_inicio=solicitud.fecha_inicio,
+                fecha_fin=solicitud.fecha_fin,
+                dias_solicitados=solicitud.dias_solicitados,
+                motivo=solicitud.motivo,
+            )
         except ValidationError:
-            raise HTTPException(status_code=409, detail="Completa los datos de la solicitud antigua antes de conciliar.") from None
+            raise HTTPException(
+                status_code=409,
+                detail="Completa los datos de la solicitud antigua antes de conciliar.",
+            ) from None
         if solicitud.dias_solicitados is None:
-            raise HTTPException(status_code=409, detail="La solicitud antigua no tiene días registrados.")
+            raise HTTPException(
+                status_code=409,
+                detail="La solicitud antigua no tiene días registrados.",
+            )
         await calcular_dias_solicitud(sesion, datos)
         await reservar_dias(sesion, solicitud, conciliacion=True)
         respuesta = SolicitudRespuesta.model_validate(solicitud)

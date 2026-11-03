@@ -1,6 +1,8 @@
 from datetime import date
 from decimal import Decimal
+
 from pydantic import BaseModel
+
 
 # clase para calcular los dias
 class CalculoDiasRespuesta(BaseModel):
