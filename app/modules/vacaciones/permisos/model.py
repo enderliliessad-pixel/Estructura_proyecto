@@ -15,7 +15,6 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
-
 # relacionamos la clase con los campos de la tabla en la base de datos
 class Permiso(Base):
     # Un intervalo de ausencia del mismo día, a cargo de vacaciones.

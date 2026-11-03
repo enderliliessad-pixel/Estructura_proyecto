@@ -33,7 +33,6 @@ from app.modules.vacaciones.solicitudes.repository import (
     existe_empleado,
 )
 
-
 # funcion async para obtener los saldos y devuelve una lista
 async def obtener_saldos_por_empleado(
     sesion: AsyncSession, id_empleado: int

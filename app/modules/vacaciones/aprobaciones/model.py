@@ -5,7 +5,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
-
 # creamos una clase que conecte con la base de datos
 class Aprobacion(Base):
     # indicamos que la tabla es aprobaciones dentro del esquema vacaciones

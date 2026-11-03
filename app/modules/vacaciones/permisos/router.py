@@ -48,7 +48,6 @@ router = APIRouter(
     tags=["Permisos por horas"],
 )
 
-
 # ruta para consultar permisos de un trabajador
 @router.get(
     "/{id_empleado}",
