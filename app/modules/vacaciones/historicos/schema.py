@@ -92,3 +92,24 @@ class ConciliacionHistoricaRespuesta(BaseModel):
     diferencias: list[dict]
     saldos_faltantes: list[int]
     errores: list[str]
+
+
+# corregimos la base certificada de un período sin borrar sus consumos posteriores
+class CorreccionHistoricaCrear(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    id_responsable: int = Field(ge=1, le=9223372036854775807)
+    id_saldo: int = Field(ge=1, le=9223372036854775807)
+    motivo: str = Field(min_length=1, max_length=2000)
+    referencia: str = Field(min_length=1, max_length=150)
+    dias_asignados: Cantidad
+    dias_utilizados_historicos: Cantidad
+    # el cliente envía lo que revisó; si cambió mientras tanto debe volver a consultar
+    dias_asignados_esperados: Cantidad
+    dias_utilizados_esperados: Cantidad
+
+
+# el resultado es también el comprobante de la corrección que se conserva en el historial
+class CorreccionHistoricaRespuesta(BaseModel):
+    id_aprobacion: int
+    antes: dict
+    despues: dict

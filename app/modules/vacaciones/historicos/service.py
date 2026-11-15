@@ -85,13 +85,8 @@ async def revisar(sesion: AsyncSession, id_empleado: int, datos):
                 422,
                 "Las fechas históricas deben coincidir con los aniversarios de ingreso.",
             )
-        if (
-            periodo.fecha_acreditacion > datos.fecha_corte
-            and periodo.dias_utilizados > 15
-        ):
-            raise HTTPException(
-                422, "El período no acreditado supera los 15 días de anticipo."
-            )
+        # conservamos las cantidades certificadas, aunque superen el anticipo vigente
+        # esa situación no concede nuevo anticipo al empleado
     filas = await consultar_saldos_por_empleado(sesion, id_empleado)
     apertura = await repo.consultar_apertura(sesion, id_empleado)
     actividad = await repo.contar_actividad(sesion, id_empleado)
@@ -228,7 +223,7 @@ async def conciliar(sesion: AsyncSession, id_empleado: int):
             raise HTTPException(
                 409, "No hay apertura certificada para establecer la base histórica."
             )
-        iniciales = {periodo["id_saldo"]: periodo for periodo in apertura["despues"]}
+        iniciales = await repo.consultar_bases_corregidas(sesion, id_empleado, apertura)
         movimientos = await repo.consultar_movimientos_por_empleado(sesion, id_empleado)
         filas = await consultar_saldos_por_empleado(sesion, id_empleado)
         diferencias = []
@@ -287,3 +282,109 @@ async def conciliar(sesion: AsyncSession, id_empleado: int):
             "saldos_faltantes": faltantes,
             "errores": errores,
         }
+
+
+# TH rectifica cantidades de apertura; las fechas y los minutos requieren su respaldo específico
+# mantenemos los descuentos y reintegros posteriores como movimientos independientes
+async def corregir(sesion: AsyncSession, id_empleado: int, datos):
+    from app.modules.vacaciones.aprobaciones.model import Aprobacion
+    from app.modules.vacaciones.reservas.repository import bloquear_saldos
+
+    try:
+        async with sesion.begin():
+            await bloquear_empleado(sesion, id_empleado)
+            await validar_responsable(sesion, datos.id_responsable)
+            apertura = await repo.consultar_apertura(sesion, id_empleado)
+            if not apertura:
+                raise HTTPException(
+                    409,
+                    "Primero se necesita una apertura certificada para identificar qué cantidad es histórica.",
+                )
+            bases = await repo.consultar_bases_corregidas(sesion, id_empleado, apertura)
+            base = bases.get(datos.id_saldo)
+            filas = await bloquear_saldos(sesion, id_empleado)
+            saldo = next((s for s in filas if s.id_saldo == datos.id_saldo), None)
+            if saldo is None or base is None:
+                raise HTTPException(
+                    404, "El saldo no pertenece a la apertura de este empleado."
+                )
+            if (
+                saldo.dias_asignados != datos.dias_asignados_esperados
+                or saldo.dias_utilizados != datos.dias_utilizados_esperados
+            ):
+                raise HTTPException(
+                    409,
+                    "El saldo cambió desde la revisión. Consulta sus valores y vuelve a revisar la corrección.",
+                )
+            movimientos = await repo.consultar_movimientos_por_empleado(
+                sesion, id_empleado
+            )
+            neto = sum(
+                (
+                    m.dias_descontados * (1 if m.tipo_movimiento == "DESCUENTO" else -1)
+                    for m in movimientos
+                    if m.id_saldo == saldo.id_saldo
+                ),
+                Decimal(0),
+            )
+            if saldo.dias_utilizados != Decimal(base["dias_utilizados"]) + neto:
+                raise HTTPException(
+                    409,
+                    "El saldo no concilia con su apertura y movimientos; revisa primero las diferencias.",
+                )
+            usados = datos.dias_utilizados_historicos + neto
+            if (
+                datos.dias_utilizados_historicos > datos.dias_asignados
+                or not 0 <= usados <= datos.dias_asignados
+            ):
+                raise HTTPException(
+                    422,
+                    "Los días asignados deben cubrir la base histórica y los consumos posteriores.",
+                )
+            antes = {
+                "id_saldo": saldo.id_saldo,
+                "base": base,
+                "saldo": capturar_saldos([saldo])[0],
+            }
+            nueva_base = {
+                **base,
+                "dias_asignados": format(datos.dias_asignados, ".2f"),
+                "dias_utilizados": format(datos.dias_utilizados_historicos, ".2f"),
+                "dias_disponibles": format(
+                    datos.dias_asignados - datos.dias_utilizados_historicos, ".2f"
+                ),
+            }
+            saldo.dias_asignados = datos.dias_asignados
+            saldo.dias_utilizados = usados
+            saldo.dias_disponibles = datos.dias_asignados - usados
+            await sesion.flush()
+            # no permitimos dejar sin respaldo una reserva que ya existe
+            await saldos.obtener_resumen_saldo(sesion, id_empleado)
+            despues = {
+                "id_saldo": saldo.id_saldo,
+                "base": nueva_base,
+                "saldo": capturar_saldos([saldo])[0],
+                "referencia": datos.referencia,
+            }
+            evento = Aprobacion(
+                id_empleado=id_empleado,
+                id_aprobador=datos.id_responsable,
+                tipo_intervencion="AJUSTE_HISTORICO",
+                decision="CORREGIDA",
+                observacion=datos.motivo,
+                fecha=datetime.now(timezone.utc).replace(tzinfo=None),
+                antes=antes,
+                despues=despues,
+            )
+            sesion.add(evento)
+            await sesion.flush()
+            return {
+                "id_aprobacion": evento.id_aprobacion,
+                "antes": antes,
+                "despues": despues,
+            }
+    except IntegrityError:
+        raise HTTPException(
+            409,
+            "La corrección entra en conflicto con la base. No se guardó ningún cambio.",
+        ) from None

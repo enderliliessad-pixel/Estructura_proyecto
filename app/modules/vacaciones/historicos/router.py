@@ -5,6 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import obtener_sesion
 from app.modules.vacaciones.historicos.schema import (
+    CorreccionHistoricaCrear,
+    CorreccionHistoricaRespuesta,
     AperturaConfirmar,
     AperturaCrear,
     AperturaHistoricaRespuesta,
@@ -13,6 +15,7 @@ from app.modules.vacaciones.historicos.schema import (
     RevisionHistoricaRespuesta,
 )
 from app.modules.vacaciones.historicos.service import conciliar as conciliar_servicio
+from app.modules.vacaciones.historicos.service import corregir as corregir_servicio
 from app.modules.vacaciones.historicos.service import confirmar as confirmar_servicio
 from app.modules.vacaciones.historicos.service import consultar as consultar_servicio
 from app.modules.vacaciones.historicos.service import (
@@ -77,3 +80,18 @@ async def conciliar(
     sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
 ) -> ConciliacionHistoricaRespuesta:
     return await conciliar_servicio(sesion, id_empleado)
+
+
+# TH corrige la base de días y el servicio conserva lo consumido después de la apertura
+@router.post(
+    "/{id_empleado}/correccion",
+    response_model=CorreccionHistoricaRespuesta,
+    summary="Corregir cantidades de un período histórico certificado",
+    description="Solo TH. Requiere motivo, referencia y valores actuales revisados. Conserva el comprobante original, los movimientos posteriores y el historial. No modifica fechas de períodos ni minutos históricos.",
+)
+async def corregir(
+    id_empleado: Annotated[int, Path(ge=1, le=9223372036854775807)],
+    datos: CorreccionHistoricaCrear,
+    sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
+) -> CorreccionHistoricaRespuesta:
+    return await corregir_servicio(sesion, id_empleado, datos)

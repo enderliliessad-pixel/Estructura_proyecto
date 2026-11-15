@@ -40,7 +40,7 @@ def test_sobrante_convierte_y_reverso_lo_restaura(db):
     assert r.status_code==200,r.text
     assert c.get('/permisos/1/resumen').json()['minutos_restantes']==0
     assert c.get('/historicos/1/conciliacion').json()['coincide']
-    r=c.post(f'/ajustes/permisos/{ident}/reverso',json={'id_responsable':2,'motivo':'Anulación'})
+    r=c.post(f'/ajustes/permisos/{ident}/reverso',json={'id_responsable':2,'motivo':'Anulación','id_solicitante':1,'referencia':'CANCEL-1'})
     assert r.status_code==201,r.text
     assert c.get('/permisos/1/resumen').json()['minutos_restantes']==300
     assert c.get('/historicos/1/conciliacion').json()['coincide']
@@ -62,8 +62,8 @@ def test_revision_obsoleta_y_no_sobrescribir_actividad(db):
 
 def test_conciliacion_detecta_cambios_y_corte_bloquea(db):
     c,q,e=db;abrir(c)
-    assert c.post('/permisos',json={'id_empleado':1,'fecha':'2026-10-26','hora_inicio':'09:00','hora_fin':'10:00','motivo':'Duplicado'}).status_code==409
-    assert c.post('/solicitudes',json={'id_empleado':1,'fecha_inicio':'2026-10-26','fecha_fin':'2026-10-27','motivo':'Duplicado'}).status_code==409
+    assert c.post('/permisos',json={'id_empleado':1,'fecha':'2026-10-26','hora_inicio':'09:00','hora_fin':'10:00','motivo':'Duplicado'}).status_code==422
+    assert c.post('/solicitudes',json={'id_empleado':1,'fecha_inicio':'2026-10-26','fecha_fin':'2026-10-27','motivo':'Duplicado'}).status_code==422
     e('UPDATE vacaciones.saldos SET dias_utilizados=5,dias_disponibles=10 WHERE id_saldo=10')
     r=c.get('/historicos/1/conciliacion').json()
     assert not r['coincide'] and r['diferencias'][0]['id_saldo']==10

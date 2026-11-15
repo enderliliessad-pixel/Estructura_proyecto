@@ -38,7 +38,11 @@ async def contar_actividad(sesion: AsyncSession, id_empleado: int):
 
 
 # función para validar fecha posterior
-async def validar_fecha_posterior(sesion: AsyncSession, id_empleado: int, fecha):
+async def validar_fecha_posterior(
+    sesion: AsyncSession, id_empleado: int, fecha, gestion_th=None
+):
+    if gestion_th and gestion_th.get("incluida_en_apertura") is False:
+        return
     apertura = await consultar_apertura(sesion, id_empleado)
     if apertura and fecha <= date.fromisoformat(apertura["datos"]["fecha_corte"]):
         raise HTTPException(
@@ -54,3 +58,19 @@ async def consultar_movimientos_por_empleado(
     consulta = select(Descuento).where(Descuento.id_empleado == id_empleado)
     resultado = await sesion.scalars(consulta)
     return list(resultado.all())
+
+
+# reconstruimos la base vigente sin modificar el comprobante original de apertura
+async def consultar_bases_corregidas(sesion: AsyncSession, id_empleado: int, apertura):
+    bases = {p["id_saldo"]: dict(p) for p in apertura["despues"]}
+    cambios = await sesion.scalars(
+        select(Aprobacion)
+        .where(
+            Aprobacion.id_empleado == id_empleado,
+            Aprobacion.tipo_intervencion == "AJUSTE_HISTORICO",
+        )
+        .order_by(Aprobacion.id_aprobacion)
+    )
+    for cambio in cambios:
+        bases[cambio.despues["id_saldo"]] = cambio.despues["base"]
+    return bases
