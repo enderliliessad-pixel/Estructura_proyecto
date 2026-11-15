@@ -72,6 +72,8 @@ def test_diez_horas_descuenta_un_dia_y_conserva_dos(db):
 
 def test_sobrante_pasa_por_aniversario_y_generacion(db, monkeypatch):
     c, _, _ = db
+    from test_generacion_periodos import certificar
+    certificar(c)
     assert crear(c, fin="15:00").status_code == 201
     assert aprobar(c, 1).status_code == 200
     monkeypatch.setattr(saldos_service, "fecha_actual", lambda: date(2026, 11, 15))
@@ -117,7 +119,7 @@ def test_cancelar_o_rechazar_libera_sin_borrar_sobrante(db, accion):
     assert crear(c, fecha="2026-11-03", fin="13:00").status_code == 201
     assert Decimal(resumen(c)["dias_reservados"]) == 1
     if accion == "cancelar":
-        r = c.patch("/permisos/detalle/2/cancelar")
+        r = c.patch("/permisos/detalle/2/cancelar", json={"id_solicitante": 1, "id_responsable": 2, "motivo": "Petición revisada", "referencia": "CANCEL-PRUEBA"})
     else:
         r = c.post("/permisos/detalle/2/rechazo", json={"id_aprobador": 2, "observacion": "No procede"})
     assert r.status_code == 200, r.text
@@ -150,7 +152,7 @@ def test_una_aprobacion_no_puede_descontar_dos_veces_ni_reeditarse(db):
     assert crear(c, fin="16:00").status_code == 201
     assert aprobar(c, 1).status_code == 200
     assert aprobar(c, 1).status_code == 409
-    assert c.patch("/permisos/detalle/1/cancelar").status_code == 409
+    assert c.patch("/permisos/detalle/1/cancelar", json={"id_solicitante": 1, "id_responsable": 2, "motivo": "Petición revisada", "referencia": "CANCEL-PRUEBA"}).status_code == 409
     assert c.put("/permisos/detalle/1", json={"fecha": "2026-11-03", "hora_inicio": "08:00", "hora_fin": "10:00", "motivo": "Cambio"}).status_code == 409
     assert q("SELECT count(*) FROM vacaciones.descuentos_por_periodo WHERE id_permiso IS NOT NULL AND tipo_movimiento='DESCUENTO'") == [(1,)]
 
@@ -205,7 +207,7 @@ def test_reserva_horas_impide_gastar_el_mismo_dia_en_vacaciones(db):
     e("UPDATE vacaciones.saldos SET dias_utilizados=14,dias_disponibles=1 WHERE id_saldo=20")
     assert crear(c, fin="16:00").status_code == 201
     assert vacaciones(c).status_code == 409
-    assert c.patch("/permisos/detalle/1/cancelar").status_code == 200
+    assert c.patch("/permisos/detalle/1/cancelar", json={"id_solicitante": 1, "id_responsable": 2, "motivo": "Petición revisada", "referencia": "CANCEL-PRUEBA"}).status_code == 200
     r = vacaciones(c)
     assert r.status_code == 201, r.text
     assert crear(c, fecha="2026-11-03", fin="16:00").status_code == 409
@@ -289,5 +291,5 @@ def test_empleado_documento_y_parametros_invalidos(db):
     assert c.get("/permisos/999/resumen").status_code == 404
     assert c.get("/permisos/detalle/999").status_code == 404
     assert c.get("/permisos/detalle/999/descuentos").status_code == 404
-    assert c.patch("/permisos/detalle/999/cancelar").status_code == 404
+    assert c.patch("/permisos/detalle/999/cancelar", json={"id_solicitante": 1, "id_responsable": 2, "motivo": "Petición revisada", "referencia": "CANCEL-PRUEBA"}).status_code == 404
     assert c.get("/permisos/0/resumen").status_code == 422

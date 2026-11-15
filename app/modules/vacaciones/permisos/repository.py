@@ -60,7 +60,7 @@ async def consultar_cruce_horario(
         Permiso.id_empleado == id_empleado,
         Permiso.fecha == fecha,
         func.upper(func.trim(Permiso.estado)).in_(
-            ["PENDIENTE", "APROBADO", "APROBADA"]
+            ["PENDIENTE", "APROBADO", "APROBADA", "HISTORICO"]
         ),
         Permiso.hora_inicio < fin,
         Permiso.hora_fin > inicio,
@@ -78,7 +78,7 @@ async def consultar_cruce_con_permisos(
         Permiso.id_empleado == id_empleado,
         Permiso.fecha.between(inicio, fin),
         func.upper(func.trim(Permiso.estado)).in_(
-            ["PENDIENTE", "APROBADO", "APROBADA"]
+            ["PENDIENTE", "APROBADO", "APROBADA", "HISTORICO"]
         ),
     )
     return await sesion.scalar(consulta.order_by(Permiso.id_permiso).limit(1))
@@ -95,7 +95,7 @@ async def consultar_historicos_sin_conciliar(
         (
             Permiso.estado.is_(None)
             | ~func.upper(func.trim(Permiso.estado)).in_(
-                ["RECHAZADO", "RECHAZADA", "CANCELADO", "CANCELADA"]
+                ["RECHAZADO", "RECHAZADA", "CANCELADO", "CANCELADA", "HISTORICO"]
             )
         ),
     )

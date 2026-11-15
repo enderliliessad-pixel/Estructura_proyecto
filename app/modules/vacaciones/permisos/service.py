@@ -7,6 +7,8 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.vacaciones.aprobaciones.repository import validar_decisor
+from app.modules.vacaciones.parametros.service import validar_cola
 from app.modules.vacaciones.aprobaciones.model import Aprobacion
 from app.modules.vacaciones.aprobaciones.repository import (
     es_responsable_talento_humano,
@@ -114,9 +116,18 @@ async def validar_historial(sesion: AsyncSession, id_empleado: int):
 
 
 # verificamos el corte histórico y los cruces con otros permisos o vacaciones
-async def validar_cruces(sesion: AsyncSession, permiso):
+async def validar_cruces(sesion: AsyncSession, permiso, validar_corte=True):
 
-    await validar_fecha_posterior(sesion, permiso.id_empleado, permiso.fecha)
+    from app.modules.vacaciones.saldos.service import validar_derecho_vacaciones
+
+    if not (permiso.gestion_th or {}).get("incluida_en_apertura"):
+        await validar_derecho_vacaciones(
+            sesion, permiso.id_empleado, permiso.fecha if permiso.gestion_th else None
+        )
+    if validar_corte:
+        await validar_fecha_posterior(
+            sesion, permiso.id_empleado, permiso.fecha, permiso.gestion_th
+        )
     cruce = await repo.consultar_cruce_horario(
         sesion,
         permiso.id_empleado,
@@ -157,6 +168,14 @@ async def obtener_permiso(sesion: AsyncSession, id_permiso: int):
 
 # función para crear permiso
 async def crear_permiso(sesion: AsyncSession, datos):
+    # las ausencias pasadas se ingresan desde regularizaciones con el respaldo de TH
+    from app.modules.vacaciones.saldos.service import fecha_actual
+
+    if datos.fecha < fecha_actual():
+        raise HTTPException(
+            422,
+            "Registra las fechas pasadas desde la sección de regularizaciones de TH.",
+        )
     async with transaccion_permisos(sesion):
         await bloquear_empleado(sesion, datos.id_empleado)
         await validar_historial(sesion, datos.id_empleado)
@@ -179,8 +198,21 @@ async def crear_permiso(sesion: AsyncSession, datos):
 
 # función para actualizar permiso
 async def actualizar_permiso(sesion: AsyncSession, id_permiso: int, datos):
+    # las ausencias pasadas se ingresan desde regularizaciones con el respaldo de TH
+    from app.modules.vacaciones.saldos.service import fecha_actual
+
+    if datos.fecha < fecha_actual():
+        raise HTTPException(
+            422,
+            "Registra las fechas pasadas desde la sección de regularizaciones de TH.",
+        )
     async with transaccion_permisos(sesion):
         permiso = await repo.bloquear_permiso_y_empleado(sesion, id_permiso)
+        if permiso and permiso.gestion_th:
+            raise HTTPException(
+                409,
+                "Cancela y registra una nueva regularización con respaldo de TH para cambiar sus datos.",
+            )
         validar_pendiente(permiso)
         await validar_historial(sesion, permiso.id_empleado)
         await consultar_acumulacion(sesion, permiso.id_empleado)
@@ -193,10 +225,17 @@ async def actualizar_permiso(sesion: AsyncSession, id_permiso: int, datos):
 
 
 # función para cancelar permiso
-async def cancelar_permiso(sesion: AsyncSession, id_permiso: int):
+async def cancelar_permiso(sesion: AsyncSession, id_permiso: int, datos):
     async with transaccion_permisos(sesion):
         permiso = await repo.bloquear_permiso_y_empleado(sesion, id_permiso)
         validar_pendiente(permiso, requiere_gestionado=False)
+        from app.modules.vacaciones.solicitudes.service import (
+            validar_peticion_cancelacion,
+            registrar_cancelacion,
+        )
+
+        await validar_peticion_cancelacion(sesion, permiso.id_empleado, datos)
+        antes = PermisoRespuesta.model_validate(permiso).model_dump(mode="json")
         await consultar_acumulacion(sesion, permiso.id_empleado)
         permiso.estado = "CANCELADO"
         permiso.fecha_cierre = datetime.now(timezone.utc)
@@ -204,6 +243,9 @@ async def cancelar_permiso(sesion: AsyncSession, id_permiso: int):
         if permiso.gestionado:
             await recalcular_reserva_comun(sesion, permiso)
         respuesta = PermisoRespuesta.model_validate(permiso)
+        await registrar_cancelacion(
+            sesion, permiso, datos, antes, respuesta.model_dump(mode="json"), horas=True
+        )
     return respuesta
 
 
@@ -212,12 +254,17 @@ async def decidir_permiso(sesion: AsyncSession, id_permiso: int, datos, aprobar:
     async with transaccion_permisos(sesion):
         permiso = await repo.bloquear_permiso_y_empleado(sesion, id_permiso)
         validar_pendiente(permiso, requiere_gestionado=aprobar)
-        await validar_responsable(sesion, datos.id_aprobador)
+        await validar_decisor(sesion, datos.id_aprobador, permiso.id_empleado)
+        version = await validar_cola(sesion)
         await consultar_acumulacion(sesion, permiso.id_empleado)
         if aprobar:
             await validar_historial(sesion, permiso.id_empleado)
             await validar_cruces(sesion, permiso)
         if aprobar:
+            from app.modules.vacaciones.saldos.service import obtener_resumen_saldo
+
+            await obtener_resumen_saldo(sesion, permiso.id_empleado)
+            await recalcular_reserva_comun(sesion, permiso)
             await convertir_horas_aprobadas(sesion, permiso, datos)
         else:
             sesion.add(
@@ -227,6 +274,7 @@ async def decidir_permiso(sesion: AsyncSession, id_permiso: int, datos, aprobar:
                     id_aprobador=datos.id_aprobador,
                     tipo_intervencion="DECISION",
                     decision="RECHAZADA",
+                    despues={"id_parametro": version, "autoaprobacion": False},
                     observacion=datos.observacion,
                     fecha=datetime.now(timezone.utc).replace(tzinfo=None),
                 )

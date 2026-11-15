@@ -1,3 +1,4 @@
+from sqlalchemy import JSON
 from datetime import date, datetime, time
 from decimal import Decimal
 
@@ -15,9 +16,14 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
+
 # relacionamos la clase con los campos de la tabla en la base de datos
 class Permiso(Base):
     # Un intervalo de ausencia del mismo día, a cargo de vacaciones.
+    # respaldo de una regularización hecha por TH; nulo en los documentos ordinarios
+    gestion_th: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
     __tablename__ = "permisos"
     __table_args__ = {"schema": "vacaciones"}
     id_permiso: Mapped[int] = mapped_column(BigInteger, primary_key=True)

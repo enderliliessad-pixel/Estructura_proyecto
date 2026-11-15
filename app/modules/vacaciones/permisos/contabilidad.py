@@ -1,3 +1,5 @@
+from app.modules.vacaciones.parametros.service import validar_cola
+
 # Acumulación exacta y reserva común de permisos. El llamador abre la transacción
 # y bloquea al empleado antes de modificar permisos, reservas o saldos.
 from datetime import datetime, timezone
@@ -95,6 +97,7 @@ async def recalcular_reserva_comun(sesion: AsyncSession, permiso):
 
 # convertimos cada ocho horas aprobadas en un día y conservamos los minutos sobrantes
 async def convertir_horas_aprobadas(sesion: AsyncSession, permiso, datos):
+    version = await validar_cola(sesion)
     saldos = {s.id_saldo: s for s in await bloquear_saldos(sesion, permiso.id_empleado)}
     # Comprueba que las reservas de vacaciones y horas aún estén respaldadas.
     await obtener_resumen_saldo(sesion, permiso.id_empleado)
@@ -130,6 +133,7 @@ async def convertir_horas_aprobadas(sesion: AsyncSession, permiso, datos):
             id_aprobador=datos.id_aprobador,
             tipo_intervencion="DECISION",
             decision="APROBADA",
+            despues={"id_parametro": version, "autoaprobacion": False},
             observacion=datos.observacion,
             fecha=ahora.replace(tzinfo=None),
         )

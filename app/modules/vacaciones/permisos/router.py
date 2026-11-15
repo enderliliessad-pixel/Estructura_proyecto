@@ -1,6 +1,7 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends, Path
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.modules.vacaciones.solicitudes.schema import CancelacionCrear
 from app.core.database import obtener_sesion
 from app.modules.vacaciones.aprobaciones.schema import AprobacionCrear, RechazoCrear
 from app.modules.vacaciones.permisos.schema import (
@@ -14,32 +15,14 @@ from app.modules.vacaciones.permisos.schema import (
 )
 from app.modules.vacaciones.permisos.service import (
     actualizar_permiso as actualizar_permiso_servicio,
-)
-from app.modules.vacaciones.permisos.service import (
     cancelar_permiso as cancelar_permiso_servicio,
-)
-from app.modules.vacaciones.permisos.service import (
     conciliar_permiso as conciliar_permiso_servicio,
-)
-from app.modules.vacaciones.permisos.service import (
     crear_permiso as crear_permiso_servicio,
-)
-from app.modules.vacaciones.permisos.service import (
     decidir_permiso as decidir_permiso_servicio,
-)
-from app.modules.vacaciones.permisos.service import (
     obtener_descuentos as obtener_descuentos_servicio,
-)
-from app.modules.vacaciones.permisos.service import (
     obtener_permiso as obtener_permiso_servicio,
-)
-from app.modules.vacaciones.permisos.service import (
     obtener_permisos_por_empleado as obtener_permisos_por_empleado_servicio,
-)
-from app.modules.vacaciones.permisos.service import (
     obtener_reservas as obtener_reservas_servicio,
-)
-from app.modules.vacaciones.permisos.service import (
     obtener_resumen_horas as obtener_resumen_horas_servicio,
 )
 
@@ -47,6 +30,7 @@ router = APIRouter(
     prefix="/permisos",
     tags=["Permisos por horas"],
 )
+
 
 # ruta para consultar permisos de un trabajador
 @router.get(
@@ -67,6 +51,7 @@ async def consultar_permisos(
     response_model=PermisoRespuesta,
     status_code=201,
     summary="Registrar permiso a cargo de vacaciones",
+    description="Los permisos vacacionales también requieren cumplir el primer aniversario mientras siga deshabilitado el anticipo del primer año. Las ausencias pasadas las registra TH desde regularizaciones.",
 )
 async def crear_permiso(
     datos: PermisoCrear,
@@ -132,20 +117,24 @@ async def editar(
 @router.patch(
     "/detalle/{id_permiso}/cancelar",
     response_model=PermisoRespuesta,
-    summary="Cancelar permiso pendiente",
+    summary="Cancelar permiso pendiente previa verificación de TH",
+    description="Requiere petición del trabajador, responsable, motivo y referencia. Para personal de TH resuelve Financiero. Libera reservas y registra el historial.",
 )
 async def cancelar(
     id_permiso: Annotated[int, Path(ge=1, le=9223372036854775807)],
+    datos: CancelacionCrear,
     sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
 ) -> PermisoRespuesta:
-    return await cancelar_permiso_servicio(sesion, id_permiso)
+    return await cancelar_permiso_servicio(sesion, id_permiso, datos)
 
 
-# ruta para aprobar por Talento Humano y convertir horas
+# ruta para aprobar por el responsable competente y convertir horas
 @router.post(
     "/detalle/{id_permiso}/aprobacion",
     response_model=PermisoRespuesta,
-    summary="Aprobar por Talento Humano y convertir horas",
+    summary="Aprobar por el responsable competente y convertir horas",
+    # la asignación local no reemplaza la autenticación que proporcionará Core
+    description="Los permisos de TH los resuelve Financiero. El propio empleado no puede decidir. Si hay una regla programada, la decisión permanece en espera hasta su vigencia.",
 )
 async def aprobar(
     id_permiso: Annotated[int, Path(ge=1, le=9223372036854775807)],
@@ -155,11 +144,11 @@ async def aprobar(
     return await decidir_permiso_servicio(sesion, id_permiso, datos, aprobar=True)
 
 
-# ruta para rechazar por Talento Humano y liberar reserva
+# ruta para rechazar por el responsable competente y liberar reserva
 @router.post(
     "/detalle/{id_permiso}/rechazo",
     response_model=PermisoRespuesta,
-    summary="Rechazar por Talento Humano y liberar reserva",
+    summary="Rechazar por el responsable competente y liberar reserva",
 )
 async def rechazar(
     id_permiso: Annotated[int, Path(ge=1, le=9223372036854775807)],
