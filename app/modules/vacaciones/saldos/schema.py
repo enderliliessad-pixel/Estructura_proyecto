@@ -30,6 +30,9 @@ class SaldoRespuesta(BaseModel):
 
 # clase para definir la respuesta del resumen de saldo de un empleado
 class ResumenSaldoRespuesta(BaseModel):
+    # mostramos la habilitación junto a las cantidades; un período futuro no acredita días
+    fecha_primera_acreditacion: date | None = None
+    vacaciones_habilitadas: bool = True
     id_empleado: int
     fecha_consulta: date
     total_disponible: Decimal
@@ -52,6 +55,9 @@ class DescuentoPrevisto(BaseModel):
 
 # clase para mostrar si el saldo alcanza y como se repartirian los descuentos
 class PrevisionRespuesta(BaseModel):
+    # mostramos la habilitación junto a las cantidades; un período futuro no acredita días
+    fecha_primera_acreditacion: date | None = None
+    vacaciones_habilitadas: bool = True
     id_empleado: int
     fecha_consulta: date
     dias_solicitados: Decimal
@@ -62,13 +68,16 @@ class PrevisionRespuesta(BaseModel):
     dias_sin_cobertura: Decimal
     descuentos: list[DescuentoPrevisto]
     advertencia: str = (
-        "Previsión con días libres y hasta 15 días anticipados del período en curso. "
+        "Previsión con días libres y el anticipo vigente del período en curso. "
         "No reserva ni descuenta; al registrar se validan saldo, cruces y máximo de acumulados."
     )
 
 
 # fecha_desde permite recuperar periodos faltantes solo desde un inicio revisado
 class GeneracionPeriodosCrear(BaseModel):
+    # solo se requieren al iniciar el control durante el primer año de un empleado sin apertura
+    motivo_inicio: str | None = Field(default=None, min_length=1, max_length=2000)
+    referencia_inicio: str | None = Field(default=None, min_length=1, max_length=150)
     model_config = ConfigDict(extra="forbid")
     id_responsable: int = Field(ge=1, le=9223372036854775807)
     fecha_desde: date | None = None

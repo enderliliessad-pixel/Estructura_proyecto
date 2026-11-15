@@ -19,7 +19,10 @@ from app.modules.vacaciones.saldos import service as saldos_service
 from app.modules.vacaciones.aprobaciones.router import router as aprobaciones
 from app.modules.vacaciones.permisos.router import router as permisos
 from app.modules.vacaciones.historicos.router import router as historicos
+from app.modules.vacaciones.parametros.router import router as parametros
+from app.modules.vacaciones.regularizaciones.router import router as regularizaciones
 from app.modules.vacaciones.ajustes.router import router as ajustes
+from app.modules.vacaciones.empleados.router import router as empleados
 
 
 @pytest.fixture
@@ -42,7 +45,7 @@ def db(monkeypatch):
                 (20,1,'Anterior',15,12,3,'2023-11-15','2024-11-14','2024-11-15'),
                 (10,1,'Actual',15,0,15,'2024-11-15','2025-11-14','2025-11-15'),
                 (30,1,'Futuro',15,0,15,'2025-11-15','2026-11-14','2026-11-15')''',
-                '''CREATE TABLE vacaciones.solicitudes (id_solicitud INTEGER PRIMARY KEY AUTOINCREMENT, id_empleado BIGINT, tipo TEXT, fecha_inicio DATE, fecha_fin DATE, dias_solicitados NUMERIC, horas_solicitadas NUMERIC, motivo TEXT, estado TEXT, fecha_solicitud TIMESTAMP, reserva_gestionada BOOLEAN NOT NULL DEFAULT FALSE)''',
+                '''CREATE TABLE vacaciones.solicitudes (id_solicitud INTEGER PRIMARY KEY AUTOINCREMENT, id_empleado BIGINT, tipo TEXT, fecha_inicio DATE, fecha_fin DATE, dias_solicitados NUMERIC, horas_solicitadas NUMERIC, motivo TEXT, estado TEXT, fecha_solicitud TIMESTAMP, id_parametro_reserva INTEGER, gestion_th JSON, reserva_gestionada BOOLEAN NOT NULL DEFAULT FALSE)''',
                 '''CREATE TABLE vacaciones.aprobaciones (id_aprobacion INTEGER PRIMARY KEY, id_solicitud BIGINT, id_aprobador BIGINT, fecha TIMESTAMP, decision TEXT, observacion TEXT,
                 id_empleado BIGINT, id_permiso BIGINT, tipo_intervencion TEXT NOT NULL DEFAULT 'DECISION',
                 id_solicitud_nueva BIGINT, id_permiso_nuevo BIGINT, antes JSON, despues JSON)''',
@@ -51,19 +54,23 @@ def db(monkeypatch):
                 es_anticipo BOOLEAN, fecha_registro TIMESTAMP, id_permiso BIGINT,
                 tipo_movimiento TEXT NOT NULL DEFAULT 'DESCUENTO', id_descuento_origen BIGINT, id_aprobacion BIGINT)""",
                 '''CREATE TABLE vacaciones.reservas_por_periodo (id_reserva INTEGER PRIMARY KEY, id_empleado BIGINT, id_solicitud BIGINT, id_saldo BIGINT, dias_reservados NUMERIC, es_anticipo BOOLEAN, estado TEXT, fecha_registro TIMESTAMP, fecha_cierre TIMESTAMP, ambito TEXT NOT NULL DEFAULT 'VACACIONES', id_permiso_cambio BIGINT, id_permiso_cierre BIGINT)''',
-                'CREATE TABLE vacaciones.responsables_talento_humano (id_empleado INTEGER PRIMARY KEY, activo BOOLEAN)',
-                'INSERT INTO vacaciones.responsables_talento_humano VALUES (2,TRUE)',
+                "CREATE TABLE vacaciones.responsables_talento_humano (id_empleado INTEGER PRIMARY KEY, activo BOOLEAN, rol TEXT NOT NULL DEFAULT 'TH')",
+                'INSERT INTO vacaciones.responsables_talento_humano(id_empleado,activo) VALUES (2,TRUE)',
                 '''CREATE TABLE vacaciones.permisos (id_permiso INTEGER PRIMARY KEY, id_empleado BIGINT, fecha DATE,
                 hora_inicio TIME, hora_fin TIME, total_horas NUMERIC, motivo TEXT, estado TEXT,
                 total_minutos INTEGER, gestionado BOOLEAN NOT NULL DEFAULT FALSE, observacion TEXT,
                 fecha_registro TIMESTAMP, fecha_cierre TIMESTAMP, id_aprobador BIGINT, observacion_decision TEXT,
-                minutos_restantes_antes INTEGER, minutos_restantes_despues INTEGER, dias_convertidos INTEGER)''',
+                minutos_restantes_antes INTEGER, minutos_restantes_despues INTEGER, dias_convertidos INTEGER, gestion_th JSON)''',
+                "CREATE TABLE vacaciones.parametros (id_parametro INTEGER PRIMARY KEY, vigente_desde DATE UNIQUE, valores JSON, id_responsable BIGINT, id_financiero BIGINT, motivo TEXT, referencia TEXT UNIQUE, fecha_registro TIMESTAMP)",
+                '''INSERT INTO vacaciones.parametros VALUES (1,'1900-01-01','{"maximo_anticipo":15,"maximo_acumulados":20,"dias_base":15,"anios_para_incremento":5,"maximo_anual":30}',NULL,NULL,'Valores anteriores','MIGRACION-08-BASE','2026-01-01')''',
+                "INSERT INTO core.empleados VALUES (3,'2020-01-01',TRUE)",
+                "INSERT INTO vacaciones.responsables_talento_humano VALUES (3,TRUE,'VICERRECTORADO_FINANCIERO')",
             ]:
-                await c.execute(text(sql))
+                await c.exec_driver_sql(sql)
     asyncio.run(setup())
     monkeypatch.setattr(saldos_service, 'fecha_actual', lambda: date(2026,10,27))
     app = FastAPI()
-    for r in (calculos,saldos,solicitudes,aprobaciones,permisos,ajustes,historicos): app.include_router(r)
+    for r in (calculos,saldos,solicitudes,aprobaciones,permisos,ajustes,historicos,parametros,regularizaciones,empleados): app.include_router(r)
     async def sesion():
         async with factory() as s: yield s
     app.dependency_overrides[obtener_sesion] = sesion

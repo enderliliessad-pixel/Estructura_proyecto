@@ -33,6 +33,6 @@ def test_modelos_y_base_no_crean_tablas_separadas(db):
     from app.core.database import Base
     _, q, _ = db
     esperadas = {'saldos','solicitudes','feriados','aprobaciones','permisos',
-                 'reservas_por_periodo','descuentos_por_periodo','responsables_talento_humano'}
+                 'reservas_por_periodo','descuentos_por_periodo','responsables_talento_humano','parametros'}
     assert {r[0] for r in q("SELECT name FROM vacaciones.sqlite_master WHERE type='table' AND name<>'sqlite_sequence'")} == esperadas
     assert not {'ajustes','reintegros','reservas_por_horas','descuentos_por_horas'} & {t.name for t in Base.metadata.tables.values()}

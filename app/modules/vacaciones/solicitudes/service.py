@@ -40,8 +40,16 @@ async def obtener_solicitudes_por_empleado(
 async def crear_solicitud(
     sesion: AsyncSession, datos: SolicitudCrear
 ) -> SolicitudRespuesta:
+    # las ausencias pasadas se ingresan desde regularizaciones con el respaldo de TH
+    from app.modules.vacaciones.saldos.service import fecha_actual
+
+    if datos.fecha_inicio < fecha_actual():
+        raise HTTPException(
+            422,
+            "Registra las fechas pasadas desde la sección de regularizaciones de TH.",
+        )
     try:
-        # Confirma al terminar; si ocurre un error, revierte la operación.
+        # confirmamos al terminar; si ocurre un error se revierte la operación
         async with sesion.begin():
             # bloqueamos al empleado antes de consultar o reservar sus dias
             await bloquear_empleado(sesion, datos.id_empleado)
@@ -82,9 +90,22 @@ async def obtener_solicitud_por_id(
 async def actualizar_solicitud(
     sesion: AsyncSession, id_solicitud: int, datos: SolicitudActualizar
 ) -> SolicitudRespuesta:
+    # las ausencias pasadas se ingresan desde regularizaciones con el respaldo de TH
+    from app.modules.vacaciones.saldos.service import fecha_actual
+
+    if datos.fecha_inicio < fecha_actual():
+        raise HTTPException(
+            422,
+            "Registra las fechas pasadas desde la sección de regularizaciones de TH.",
+        )
     async with sesion.begin():
         # Comparte el bloqueo utilizado al aprobar o rechazar.
         solicitud = await bloquear_solicitud_y_empleado(sesion, id_solicitud)
+        if solicitud and solicitud.gestion_th:
+            raise HTTPException(
+                409,
+                "Para corregir fechas de esta solicitud histórica usa revision-fechas y correccion-fechas en ajustes. TH verifica y el trabajador aplica.",
+            )
         if solicitud is None:
             raise HTTPException(status_code=404, detail="La solicitud no existe.")
         if solicitud.tipo != "VACACIONES":
@@ -119,7 +140,7 @@ async def actualizar_solicitud(
 
 # cancelamos una solicitud pendiente sin eliminar su registro
 async def cancelar_solicitud(
-    sesion: AsyncSession, id_solicitud: int
+    sesion: AsyncSession, id_solicitud: int, datos
 ) -> SolicitudRespuesta:
     async with sesion.begin():
         # bloqueamos la fila mientras se comprueba y cambia el estado
@@ -143,12 +164,17 @@ async def cancelar_solicitud(
                 detail="No se puede cancelar una solicitud con decisiones registradas.",
             )
 
+        await validar_peticion_cancelacion(sesion, solicitud.id_empleado, datos)
+        antes = SolicitudRespuesta.model_validate(solicitud).model_dump(mode="json")
         # liberamos lo apartado sin registrar consumo de dias
         await liberar_reservas(sesion, id_solicitud)
         # conservamos los datos originales; esta operación no modifica saldos
         solicitud.estado = "CANCELADA"
         solicitud = await guardar_cambios_solicitud(sesion, solicitud)
         respuesta = SolicitudRespuesta.model_validate(solicitud)
+        await registrar_cancelacion(
+            sesion, solicitud, datos, antes, respuesta.model_dump(mode="json")
+        )
 
     return respuesta
 
@@ -197,3 +223,36 @@ async def conciliar_reserva_solicitud(
         await reservar_dias(sesion, solicitud, conciliacion=True)
         respuesta = SolicitudRespuesta.model_validate(solicitud)
     return respuesta
+
+
+# comprobamos que la petición corresponde al dueño y que la verifica el responsable competente
+async def validar_peticion_cancelacion(sesion, id_empleado, datos):
+    from app.modules.vacaciones.aprobaciones.repository import validar_decisor
+
+    if datos.id_solicitante != id_empleado:
+        raise HTTPException(
+            403,
+            "La petición de cancelación debe corresponder al trabajador del documento.",
+        )
+    await validar_decisor(sesion, datos.id_responsable, id_empleado)
+
+
+# guardamos la solicitud de cancelación, su revisión y el resultado en el historial existente
+async def registrar_cancelacion(sesion, documento, datos, antes, despues, horas=False):
+    from app.modules.vacaciones.aprobaciones.model import Aprobacion
+
+    sesion.add(
+        Aprobacion(
+            id_empleado=documento.id_empleado,
+            id_solicitud=None if horas else documento.id_solicitud,
+            id_permiso=documento.id_permiso if horas else None,
+            id_aprobador=datos.id_responsable,
+            tipo_intervencion="CANCELACION",
+            decision="CANCELADA",
+            observacion=datos.motivo,
+            fecha=datetime.now(timezone.utc).replace(tzinfo=None),
+            antes=antes,
+            despues={"documento": despues, "peticion": datos.model_dump(mode="json")},
+        )
+    )
+    await sesion.flush()

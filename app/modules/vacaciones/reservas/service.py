@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.vacaciones.historicos.repository import validar_fecha_posterior
 from app.modules.vacaciones.permisos.repository import consultar_cruce_con_permisos
+from app.modules.vacaciones.parametros.service import obtener_valores, obtener_estado
 from app.modules.vacaciones.reservas.model import Descuento, Reserva
 from app.modules.vacaciones.reservas.repository import (
     bloquear_saldos,
@@ -62,7 +63,16 @@ async def validar_solicitud_reservable(
 # el servicio que llama esta funcion ya mantiene bloqueado al empleado
 async def reservar_dias(sesion: AsyncSession, solicitud, conciliacion=False) -> None:
 
-    await validar_fecha_posterior(sesion, solicitud.id_empleado, solicitud.fecha_inicio)
+    from app.modules.vacaciones.saldos.service import validar_derecho_vacaciones
+
+    await validar_derecho_vacaciones(
+        sesion,
+        solicitud.id_empleado,
+        solicitud.fecha_inicio if solicitud.gestion_th else None,
+    )
+    await validar_fecha_posterior(
+        sesion, solicitud.id_empleado, solicitud.fecha_inicio, solicitud.gestion_th
+    )
     await validar_solicitud_reservable(sesion, solicitud, conciliacion)
     await bloquear_saldos(sesion, solicitud.id_empleado)
     resumen = await obtener_resumen_saldo(sesion, solicitud.id_empleado)
@@ -72,7 +82,7 @@ async def reservar_dias(sesion: AsyncSession, solicitud, conciliacion=False) -> 
             status_code=409,
             detail=f"Saldo insuficiente: faltan {faltan} días, incluyendo el anticipo permitido.",
         )
-    # si se usa saldo anterior al ultimo periodo acreditado, el disfrute se limita a 20 dias
+    # si se usa saldo anterior al ultimo periodo acreditado, el disfrute se limita por la regla vigente
     ultimo = (
         resumen.periodos_acreditados[-1].id_saldo
         if resumen.periodos_acreditados
@@ -81,12 +91,13 @@ async def reservar_dias(sesion: AsyncSession, solicitud, conciliacion=False) -> 
     antiguos = {
         s.id_saldo for s in resumen.periodos_acreditados if s.id_saldo != ultimo
     }
-    if solicitud.dias_solicitados > 20 and any(
+    reglas = await obtener_valores(sesion)
+    if solicitud.dias_solicitados > reglas.maximo_acumulados and any(
         d.id_saldo in antiguos for d in descuentos
     ):
         raise HTTPException(
             status_code=422,
-            detail="Una solicitud que utiliza vacaciones acumuladas no puede superar 20 días.",
+            detail=f"Una solicitud que utiliza vacaciones acumuladas no puede superar {reglas.maximo_acumulados} días.",
         )
     ahora = datetime.now(timezone.utc)
     for descuento in descuentos:
@@ -101,6 +112,9 @@ async def reservar_dias(sesion: AsyncSession, solicitud, conciliacion=False) -> 
                 fecha_registro=ahora,
             )
         )
+    solicitud.id_parametro_reserva = (await obtener_estado(sesion))[
+        "vigente"
+    ].id_parametro
     solicitud.reserva_gestionada = True
     await sesion.flush()
 
@@ -116,6 +130,14 @@ async def liberar_reservas(sesion: AsyncSession, id_solicitud: int) -> None:
 
 # funcion para convertir la reserva en descuento una sola vez dentro de la aprobacion
 async def descontar_reservas(sesion: AsyncSession, solicitud) -> None:
+    from app.modules.vacaciones.saldos.service import validar_derecho_vacaciones
+
+    # también revisamos pendientes creados antes de incorporar el bloqueo del primer año
+    await validar_derecho_vacaciones(
+        sesion,
+        solicitud.id_empleado,
+        solicitud.fecha_inicio if solicitud.gestion_th else None,
+    )
     if not solicitud.reserva_gestionada:
         raise HTTPException(
             status_code=409,

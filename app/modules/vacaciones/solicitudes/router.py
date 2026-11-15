@@ -7,6 +7,7 @@ from app.core.database import obtener_sesion
 from app.modules.vacaciones.reservas.schema import ReservaRespuesta
 from app.modules.vacaciones.reservas.service import obtener_historial_reservas
 from app.modules.vacaciones.solicitudes.schema import (
+    CancelacionCrear,
     SolicitudActualizar,
     SolicitudCrear,
     SolicitudRespuesta,
@@ -58,7 +59,7 @@ async def consultar_solicitudes(
     status_code=201,
     summary="Registrar una solicitud de vacaciones pendiente",
     description=(
-        "Registra vacaciones en días para un empleado existente. "
+        "Registra vacaciones en días para un empleado existente. Antes del primer aniversario se deniegan vacaciones normales y anticipadas según la decisión provisional del proyecto. "
         "El servidor asigna el estado PENDIENTE y la fecha de registro en UTC. "
         "Los días se calculan incluyendo fines de semana y excluyendo feriados activos. No descuenta saldos. "
         "Uso local de desarrollo: la integración de identidad y roles con Core está pendiente."
@@ -125,7 +126,7 @@ async def editar_solicitud(
     summary="Cancelar una solicitud de vacaciones pendiente",
     description=(
         "Cambia el estado a CANCELADA si la solicitud está PENDIENTE y no tiene decisiones. "
-        "Conserva el registro y no modifica saldos. No requiere cuerpo de petición. "
+        "TH verifica la petición del trabajador. Requiere solicitante, responsable, motivo y referencia. Conserva el registro y libera reservas. "
         "Uso local de desarrollo: la autenticación y la autorización por propietario "
         "o rol de Core están pendientes."
     ),
@@ -136,9 +137,10 @@ async def editar_solicitud(
 )
 async def cancelar_solicitud_pendiente(
     id_solicitud: Annotated[int, Path(ge=1, le=9223372036854775807)],
+    datos: CancelacionCrear,
     sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
 ) -> SolicitudRespuesta:
-    return await cancelar_solicitud(sesion, id_solicitud)
+    return await cancelar_solicitud(sesion, id_solicitud, datos)
 
 
 # ruta para consultar el historial de reservas sin modificarlo

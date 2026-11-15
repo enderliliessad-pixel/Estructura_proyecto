@@ -1,3 +1,4 @@
+from sqlalchemy import JSON
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -9,11 +10,17 @@ from app.core.database import Base
 
 # creamos una clase que conecte con la base de datos
 class Solicitud(Base):
-    # indicamos que la tabla es saldos dentro del esquema vacaciones
+    # indicamos que la tabla es solicitudes dentro del esquema vacaciones
+    # respaldo de una regularización hecha por TH; nulo en los documentos ordinarios
+    gestion_th: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
     __tablename__ = "solicitudes"
     __table_args__ = {"schema": "vacaciones"}
     # las relaciones con core empleado estan en la base de datos
     # distingue las solicitudes nuevas de las antiguas que requieren conciliacion
+    # guardamos qué versión calculó la reserva para revisarla cuando cambien las reglas
+    id_parametro_reserva: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     reserva_gestionada: Mapped[bool] = mapped_column(Boolean, default=False)
     id_solicitud: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     id_empleado: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

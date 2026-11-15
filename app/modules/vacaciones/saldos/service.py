@@ -11,9 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.vacaciones.aprobaciones.repository import es_responsable_talento_humano
 from app.modules.vacaciones.calculos.service import calcular_dias_vacaciones
-from app.modules.vacaciones.permisos.repository import consultar_reservas_horas
 from app.modules.vacaciones.reservas.repository import consultar_reservas_activas
 from app.modules.vacaciones.permisos.repository import consultar_reservas_horas
+from app.modules.vacaciones.parametros.service import obtener_valores
 from app.modules.vacaciones.saldos.model import Saldo
 from app.modules.vacaciones.saldos.repository import (
     consultar_datos_empleado,
@@ -32,6 +32,7 @@ from app.modules.vacaciones.solicitudes.repository import (
     bloquear_empleado,
     existe_empleado,
 )
+
 
 # funcion async para obtener los saldos y devuelve una lista
 async def obtener_saldos_por_empleado(
@@ -152,20 +153,19 @@ async def obtener_resumen_saldo(
             )
         respuesta.dias_libres = saldo.dias_disponibles - respuesta.dias_reservados
         respuestas[saldo.id_saldo] = respuesta
+    reglas = await obtener_valores(sesion)
+    acreditacion, habilitado = await consultar_derecho_vacaciones(sesion, id_empleado)
     # solo se anticipa el periodo que se esta trabajando; no se encadenan años futuros
     for saldo in futuros:
-        if saldo.fecha_inicio_periodo <= hoy <= saldo.fecha_fin_periodo:
+        if habilitado and saldo.fecha_inicio_periodo <= hoy <= saldo.fecha_fin_periodo:
             respuesta = respuestas[saldo.id_saldo]
-            if saldo.dias_utilizados + respuesta.dias_reservados > Decimal("15.00"):
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"El saldo {saldo.id_saldo} supera los 15 días anticipados del período.",
-                )
+            # una reducción del límite no borra consumos ni reservas anteriores
+            # el exceso deja cero anticipo libre; al decidir se valida de nuevo la solicitud
             respuesta.dias_anticipables = max(
                 Decimal("0.00"),
                 min(
                     respuesta.dias_libres,
-                    Decimal("15.00")
+                    Decimal(reglas.maximo_anticipo)
                     - saldo.dias_utilizados
                     - respuesta.dias_reservados,
                 ),
@@ -173,6 +173,8 @@ async def obtener_resumen_saldo(
     return ResumenSaldoRespuesta(
         id_empleado=id_empleado,
         fecha_consulta=hoy,
+        fecha_primera_acreditacion=acreditacion,
+        vacaciones_habilitadas=habilitado,
         total_disponible=sum(
             (respuestas[s.id_saldo].dias_libres for s in acreditados), Decimal("0.00")
         ),
@@ -194,6 +196,8 @@ async def obtener_resumen_saldo(
 def distribuir_dias(resumen: ResumenSaldoRespuesta, dias: Decimal):
     faltan = dias
     descuentos = []
+    if not resumen.vacaciones_habilitadas:
+        return descuentos, faltan
     for saldo in resumen.periodos_acreditados + resumen.periodos_no_acreditados:
         anticipo = saldo.fecha_acreditacion > resumen.fecha_consulta
         disponibles = saldo.dias_anticipables if anticipo else saldo.dias_libres
@@ -227,6 +231,8 @@ async def prever_descuentos(
     return PrevisionRespuesta(
         id_empleado=id_empleado,
         fecha_consulta=resumen.fecha_consulta,
+        fecha_primera_acreditacion=resumen.fecha_primera_acreditacion,
+        vacaciones_habilitadas=resumen.vacaciones_habilitadas,
         dias_solicitados=calculo.dias_vacaciones,
         feriados_excluidos=calculo.feriados_excluidos,
         total_disponible=resumen.total_disponible,
@@ -246,11 +252,50 @@ def fecha_aniversario(fecha_ingreso: date, anios: int) -> date:
     return date(anio, fecha_ingreso.month, dia)
 
 
+# calculamos el primer aniversario con la misma regla usada al generar los períodos
+# consultar el saldo no otorga derecho: también comprobamos la antigüedad de Core
+async def consultar_derecho_vacaciones(
+    sesion: AsyncSession, id_empleado: int, fecha=None
+):
+    empleado = await consultar_datos_empleado(sesion, id_empleado)
+    if empleado is None:
+        raise HTTPException(404, "El empleado no existe.")
+    ingreso = empleado["fecha_ingreso"]
+    referencia = fecha or fecha_actual()
+    if ingreso is None or ingreso > referencia or ingreso.year >= 9999:
+        raise HTTPException(409, "Revisa la fecha de ingreso del empleado en Core.")
+    acreditacion = fecha_aniversario(ingreso, 1)
+    reglas = await obtener_valores(sesion)
+    habilitado = referencia >= acreditacion or reglas.permitir_anticipo_primer_anio
+    return acreditacion, habilitado
+
+
+# centralizamos el bloqueo provisional para cambiarlo sin modificar cada módulo
+# para solicitudes nuevas se evalúa hoy, aunque las vacaciones sean para el próximo año
+# una regularización pendiente de descuento se evalúa a la fecha de la ausencia
+async def validar_derecho_vacaciones(
+    sesion: AsyncSession, id_empleado: int, fecha=None
+):
+    acreditacion, habilitado = await consultar_derecho_vacaciones(
+        sesion, id_empleado, fecha
+    )
+    if not habilitado:
+        raise HTTPException(
+            409,
+            f"Antes del primer aniversario ({acreditacion}) no se permiten vacaciones normales ni anticipadas. Regla provisional pendiente de confirmación de TH.",
+        )
+
+
 # el numero indica los años completos que tendra al acreditar ese periodo
-def dias_por_antiguedad(anios_completos: int) -> Decimal:
+def dias_por_antiguedad(anios_completos: int, reglas) -> Decimal:
     if anios_completos < 1:
         raise ValueError("La asignación corresponde a un año de servicio completo.")
-    return Decimal(min(30, 15 + max(0, anios_completos - 5))).quantize(Decimal("0.00"))
+    return Decimal(
+        min(
+            reglas.maximo_anual,
+            reglas.dias_base + max(0, anios_completos - reglas.anios_para_incremento),
+        )
+    ).quantize(Decimal("0.00"))
 
 
 # crea los periodos faltantes hasta el periodo en curso, sin reescribir saldos anteriores
@@ -304,6 +349,14 @@ async def generar_periodos(
             if fecha_aniversario(ingreso, anios_actuales) > hoy:
                 anios_actuales -= 1
             inicio_actual = fecha_aniversario(ingreso, anios_actuales)
+            from app.modules.vacaciones.historicos.repository import consultar_apertura
+
+            apertura = await consultar_apertura(sesion, id_empleado)
+            if anios_actuales >= 1 and not apertura:
+                raise HTTPException(
+                    409,
+                    "TH debe certificar la apertura histórica antes de generar períodos de un empleado con años anteriores.",
+                )
             # sin fecha explicita continuamos desde el ultimo periodo iniciado que ya conocemos
             # si no hay saldos, solo abrimos el actual; no suponemos vacaciones historicas sin usar
             inicios = [
@@ -328,6 +381,7 @@ async def generar_periodos(
                     detail="No se puede representar el siguiente aniversario.",
                 )
 
+            reglas = await obtener_valores(sesion)
             por_inicio = {s.fecha_inicio_periodo: s for s in existentes}
             nuevos = []
             for anios in range(anios_desde, anios_actuales + 1):
@@ -335,8 +389,15 @@ async def generar_periodos(
                 if inicio in por_inicio:
                     # nunca reiniciamos utilizados, anticipos o reservas al repetir la operacion
                     continue
+                if apertura and inicio <= date.fromisoformat(
+                    apertura["datos"]["fecha_corte"]
+                ):
+                    raise HTTPException(
+                        409,
+                        "El período faltante pertenece a la fecha de corte. TH debe revisar su fuente; no se genera como saldo libre.",
+                    )
                 acreditacion = fecha_aniversario(ingreso, anios + 1)
-                asignados = dias_por_antiguedad(anios + 1)
+                asignados = dias_por_antiguedad(anios + 1, reglas)
                 nuevos.append(
                     Saldo(
                         id_empleado=id_empleado,
@@ -349,7 +410,59 @@ async def generar_periodos(
                         dias_disponibles=asignados,
                     )
                 )
+            apertura = await consultar_apertura(sesion, id_empleado)
+            if not apertura:
+                if (
+                    not datos.motivo_inicio
+                    or not datos.motivo_inicio.strip()
+                    or not datos.referencia_inicio
+                    or not datos.referencia_inicio.strip()
+                ):
+                    raise HTTPException(
+                        422,
+                        "Para iniciar el control en el primer año, TH debe indicar motivo_inicio y referencia_inicio.",
+                    )
+                from app.modules.vacaciones.historicos.repository import (
+                    contar_actividad,
+                )
+
+                if any((await contar_actividad(sesion, id_empleado)).values()):
+                    raise HTTPException(
+                        409,
+                        "Ya existe actividad sin apertura; TH debe revisar la base inicial antes de generar.",
+                    )
+                if existentes:
+                    raise HTTPException(
+                        409,
+                        "Ya hay saldos sin apertura. Certifica sus cantidades desde históricos antes de generar.",
+                    )
             await insertar_periodos(sesion, nuevos)
+            if not apertura:
+                # es un alta sin años previos, autorizada por TH; no inferimos datos históricos de Excel
+                from app.modules.vacaciones.historicos.service import (
+                    capturar_saldos,
+                    calcular_huella,
+                )
+
+                datos_inicio = {
+                    "id_responsable": datos.id_responsable,
+                    "referencia": datos.referencia_inicio.strip(),
+                    "motivo": datos.motivo_inicio.strip(),
+                    "fecha_corte": ingreso.isoformat(),
+                    "minutos_sobrantes": 0,
+                    "periodos": capturar_saldos(nuevos),
+                }
+                nuevos[0].apertura_historica = {
+                    "version": 1,
+                    "origen": "INICIO_PRIMER_ANIO",
+                    "id_empleado": id_empleado,
+                    "datos": datos_inicio,
+                    "huella_datos": calcular_huella(datos_inicio),
+                    "fecha_registro": datetime.now(ZoneInfo("UTC")).isoformat(),
+                    "antes": [],
+                    "despues": capturar_saldos(nuevos),
+                }
+                await sesion.flush()
             respuesta = GeneracionPeriodosRespuesta(
                 id_empleado=id_empleado,
                 fecha_ingreso=ingreso,

@@ -10,7 +10,9 @@ class SolicitudDatos(BaseModel):
     # Rechazamos campos adicionales, como estado o fecha_solicitud.
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    fecha_inicio: date
+    fecha_inicio: date = Field(
+        description="Primer día de ausencia. Las fechas pasadas se registran desde regularizaciones de TH."
+    )
     fecha_fin: date
     dias_solicitados: Decimal | None = Field(
         default=None, gt=0, max_digits=6, decimal_places=2
@@ -45,10 +47,13 @@ class SolicitudActualizar(SolicitudDatos):
 
 # esquema para verificar el formato
 class SolicitudRespuesta(BaseModel):
+    # mostramos el responsable, motivo y referencia de la regularización
+    gestion_th: dict | None = None
     # se va a configurar el esquema
     # para que la web pueda leerlo como tipo json gracias al from_attributes=True
     model_config = ConfigDict(from_attributes=True)
     # estructura del json con los siguientes atributos
+    id_parametro_reserva: int | None = None
     reserva_gestionada: bool = False
     id_solicitud: int
     id_empleado: int | None
@@ -60,3 +65,16 @@ class SolicitudRespuesta(BaseModel):
     motivo: str | None
     estado: str | None
     fecha_solicitud: datetime | None
+
+
+# TH registra la petición del trabajador y el respaldo de su verificación
+class CancelacionCrear(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    id_solicitante: int = Field(strict=True, ge=1, le=9223372036854775807)
+    id_responsable: int = Field(strict=True, ge=1, le=9223372036854775807)
+    motivo: str = Field(min_length=1, max_length=2000)
+    referencia: str = Field(
+        min_length=1,
+        max_length=150,
+        description="Referencia de la solicitud de cancelación revisada por TH.",
+    )

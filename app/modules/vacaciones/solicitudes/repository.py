@@ -91,6 +91,10 @@ async def guardar_cambios_solicitud(
 
 # funcion para serializar las operaciones de un mismo empleado, incluso si no tiene saldos
 async def bloquear_empleado(sesion: AsyncSession, id_empleado: int) -> None:
+    # primero estabilizamos las reglas para que una publicación no cambie a mitad de la operación
+    from app.modules.vacaciones.parametros.repository import bloquear_reglas
+
+    await bloquear_reglas(sesion)
     # FOR NO KEY UPDATE serializa al empleado sin bloquear las FK que solo leen su ID
     empleados = table("empleados", column("id_empleado", BigInteger), schema="core")
     consulta = (
@@ -127,7 +131,7 @@ async def consultar_cruce(
     consulta = select(Solicitud.id_solicitud).where(
         Solicitud.id_empleado == id_empleado,
         Solicitud.tipo == "VACACIONES",
-        Solicitud.estado.in_(["PENDIENTE", "APROBADA"]),
+        Solicitud.estado.in_(["PENDIENTE", "APROBADA", "HISTORICA"]),
         Solicitud.fecha_inicio <= fin,
         Solicitud.fecha_fin >= inicio,
     )

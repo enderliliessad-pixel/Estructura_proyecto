@@ -102,9 +102,10 @@ async def consultar_prevision(
     description=(
         "Operación local de Talento Humano; identidad autenticada pendiente de Core. "
         "Crea los períodos faltantes hasta el que está en curso y conserva los existentes. "
-        "Sin fecha_desde continúa desde el último período iniciado registrado; si no hay saldos, "
-        "crea solo el actual. Para recuperar períodos anteriores indica su fecha inicial, "
-        "tras revisar que no representen vacaciones ya disfrutadas. No se ejecuta en segundo plano."
+        "Requiere apertura histórica antes de generar si existen años anteriores. "
+        "Los períodos omitidos al corte se revisan con TH y no se inventan como saldo libre. "
+        "En el primer año, sin saldos anteriores, motivo_inicio y referencia_inicio permiten "
+        "iniciar el control desde el ingreso. No se ejecuta en segundo plano."
     ),
     responses={
         403: {"description": "Responsable no habilitado."},

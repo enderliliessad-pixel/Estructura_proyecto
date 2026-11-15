@@ -32,7 +32,7 @@ def test_reserva_fifo_y_aprobacion_sin_doble_descuento(db):
 def test_liberar_reserva(db,ruta):
     c,q,_=db;assert crear(c).status_code==201
     if ruta=='cancelar':
-        r=c.patch('/solicitudes/detalle/1/cancelar')
+        r=c.patch('/solicitudes/detalle/1/cancelar', json={"id_solicitante": 1, "id_responsable": 2, "motivo": "Petición revisada", "referencia": "CANCEL-PRUEBA"})
     else:
         r=c.post('/solicitudes/1/rechazo',json={'id_aprobador':2,'observacion':'No procede'})
     assert r.status_code in (200,201)
@@ -54,6 +54,7 @@ def test_cruce_pendiente_y_aprobada(db,inicio,fin):
 
 def test_no_cruza_otro_empleado_y_fechas_adyacentes(db):
     c,_,e=db;assert crear(c).status_code==201
+    e("UPDATE core.empleados SET fecha_ingreso='2023-11-15' WHERE id_empleado=2")
     e("INSERT INTO vacaciones.saldos(id_saldo,id_empleado,periodo,dias_asignados,dias_utilizados,dias_disponibles,fecha_inicio_periodo,fecha_fin_periodo,fecha_acreditacion) VALUES (40,2,'Actual',15,0,15,'2024-11-15','2025-11-14','2025-11-15')")
     assert crear(c,empleado=2).status_code==201
     assert crear(c,'2026-11-06','2026-11-06').status_code==201
@@ -78,7 +79,7 @@ def test_editar_no_permite_cruce_ni_cambiar_aprobada(db):
     assert c.put('/solicitudes/detalle/2',json=datos).status_code==409
     assert aprobar(c).status_code==201
     assert c.put('/solicitudes/detalle/1',json=datos).status_code==409
-    assert c.patch('/solicitudes/detalle/1/cancelar').status_code==409
+    assert c.patch('/solicitudes/detalle/1/cancelar', json={"id_solicitante": 1, "id_responsable": 2, "motivo": "Petición revisada", "referencia": "CANCEL-PRUEBA"}).status_code==409
 
 
 def test_anticipo_limite_acumulado_por_periodo(db):
@@ -106,8 +107,9 @@ def test_no_anticipa_periodos_que_no_han_empezado(db):
 def test_anticipo_para_empleado_sin_primer_aniversario(db):
     c,_,e=db
     e("INSERT INTO vacaciones.saldos(id_saldo,id_empleado,periodo,dias_asignados,dias_utilizados,dias_disponibles,fecha_inicio_periodo,fecha_fin_periodo,fecha_acreditacion) VALUES (40,2,'Primer año',15,0,15,'2026-02-01','2027-01-31','2027-02-01')")
-    assert crear(c,empleado=2).status_code==201
-    assert c.get('/solicitudes/detalle/1/reservas').json()[0]['es_anticipo'] is True
+    assert crear(c,empleado=2).status_code==409
+    assert c.get('/solicitudes/2').json() == []
+    assert Decimal(c.get('/saldos/2/resumen').json()['total_anticipable']) == 0
 
 
 def test_limite_20_con_acumulados(db):
@@ -150,7 +152,7 @@ def test_saldo_modificado_manualmente_no_admite_descuento_inconsistente(db):
 
 def test_conciliacion_de_pendiente_antiguo(db):
     c,q,e=db
-    e("INSERT INTO vacaciones.solicitudes VALUES (7,1,'VACACIONES','2026-11-01','2026-11-02',2,0,'Antigua','PENDIENTE','2026-10-20',FALSE)")
+    e("INSERT INTO vacaciones.solicitudes(id_solicitud,id_empleado,tipo,fecha_inicio,fecha_fin,dias_solicitados,horas_solicitadas,motivo,estado,fecha_solicitud,reserva_gestionada) VALUES (7,1,'VACACIONES','2026-11-01','2026-11-02',2,0,'Antigua','PENDIENTE','2026-10-20',FALSE)")
     assert aprobar(c,solicitud=7).status_code==409
     assert crear(c,'2026-12-01','2026-12-01').status_code==409
     assert c.post('/solicitudes/detalle/7/reserva').status_code==200
