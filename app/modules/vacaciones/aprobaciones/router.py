@@ -83,8 +83,9 @@ async def registrar_rechazo(
     "/{id_solicitud}/aprobacion",
     response_model=AprobacionRespuesta,
     status_code=201,
-    summary="Registrar aprobación final de Talento Humano y descontar la reserva",
-    description="Operación local con aprobador habilitado en la base. Identidad autenticada pendiente de Core. Las firmas previas se verifican fuera de esta API.",
+    summary="Registrar la decisión competente y descontar la reserva",
+    # esta explicación también se muestra en Swagger
+    description="TH resuelve empleados ordinarios y Vicerrectorado Financiero resuelve documentos de TH. No se permite resolver el propio documento. Las decisiones esperan una regla programada y usan la versión vigente al tramitarse.",
     responses={
         403: {"description": "Responsable no habilitado."},
         409: {"description": "Estado o reserva incompatible."},

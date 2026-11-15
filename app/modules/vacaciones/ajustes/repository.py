@@ -26,7 +26,17 @@ async def consultar_historial(sesion: AsyncSession, id_empleado: int):
                 select(Aprobacion)
                 .where(
                     Aprobacion.id_empleado == id_empleado,
-                    Aprobacion.tipo_intervencion.in_(["REVERSO", "CORRECCION"]),
+                    Aprobacion.tipo_intervencion.in_(
+                        [
+                            "REVERSO",
+                            "CORRECCION",
+                            "REGULARIZACION",
+                            "AJUSTE_HISTORICO",
+                            "REVISION_FECHAS",
+                            "EDICION_FECHAS",
+                            "CANCELACION",
+                        ]
+                    ),
                 )
                 .order_by(Aprobacion.id_aprobacion)
             )
@@ -95,3 +105,24 @@ async def consultar_descuentos_reintegrables(
         (d, d.dias_descontados - Decimal(devuelto))
         for d, devuelto in (await sesion.execute(consulta)).all()
     ]
+
+
+# buscamos la verificación por su ID y comprobamos aparte la solicitud y el empleado
+async def consultar_revision_fechas(sesion, id_revision):
+    return await sesion.scalar(
+        select(Aprobacion).where(
+            Aprobacion.id_aprobacion == id_revision,
+            Aprobacion.tipo_intervencion == "REVISION_FECHAS",
+        )
+    )
+
+
+# el bloqueo del empleado serializa dos aplicaciones simultáneas de la misma revisión
+async def revision_fechas_utilizada(sesion, id_empleado, id_revision):
+    eventos = await sesion.scalars(
+        select(Aprobacion).where(
+            Aprobacion.id_empleado == id_empleado,
+            Aprobacion.tipo_intervencion == "EDICION_FECHAS",
+        )
+    )
+    return any((e.despues or {}).get("id_revision") == id_revision for e in eventos)

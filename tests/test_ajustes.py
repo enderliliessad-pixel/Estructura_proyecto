@@ -29,6 +29,8 @@ def ajustar(c, identificador, horas=False, nuevos=None, responsable=2):
     clase = "permisos" if horas else "solicitudes"
     accion = "reverso" if nuevos is None else "correccion"
     datos = {**BASE, "id_responsable": responsable}
+    if nuevos is None:
+        datos.update(id_solicitante=1, referencia="CANCEL-PRUEBA")
     if nuevos is not None:
         datos["datos"] = nuevos
     return c.post(f"/ajustes/{clase}/{identificador}/{accion}", json=datos)
@@ -199,7 +201,7 @@ def test_fallo_despues_de_reintegro_restaura_todo(db, monkeypatch):
     c, q, _ = db
     identificador = vac_aprobada(c)
     antes = q("SELECT * FROM vacaciones.saldos")
-    async def fallar(*args):
+    async def fallar(*args, **kwargs):
         raise HTTPException(status_code=409, detail="Fallo simulado después del reintegro")
     monkeypatch.setattr(service, "reemplazar_solicitud", fallar)
     r = ajustar(c, identificador, nuevos={"fecha_inicio":"2026-12-01", "fecha_fin":"2026-12-02", "motivo":"Cambio"})

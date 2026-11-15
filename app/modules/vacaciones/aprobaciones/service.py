@@ -1,3 +1,5 @@
+from app.modules.vacaciones.saldos.service import obtener_resumen_saldo
+from app.modules.vacaciones.parametros.service import validar_cola
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
@@ -7,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.vacaciones.aprobaciones.model import Aprobacion
 from app.modules.vacaciones.aprobaciones.repository import (
     consultar_aprobaciones_por_solicitud,
-    es_responsable_talento_humano,
+    validar_decisor,
     existe_aprobador,
     insertar_aprobacion,
 )
@@ -19,6 +21,7 @@ from app.modules.vacaciones.aprobaciones.schema import (
 from app.modules.vacaciones.reservas.service import (
     descontar_reservas,
     liberar_reservas,
+    reservar_dias,
     validar_solicitud_reservable,
 )
 from app.modules.vacaciones.solicitudes.repository import (
@@ -89,11 +92,10 @@ async def rechazar_solicitud(
                 # esto conserva la hora UTC, no la convierte a la hora de Ecuador
                 fecha=datetime.now(timezone.utc).replace(tzinfo=None),
             )
-            if not await es_responsable_talento_humano(sesion, datos.id_aprobador):
-                raise HTTPException(
-                    status_code=403,
-                    detail="El aprobador no está habilitado en Talento Humano.",
-                )
+            # comprobamos a quién corresponde decidir y si la nueva regla ya entró en vigor
+            await validar_decisor(sesion, datos.id_aprobador, solicitud.id_empleado)
+            version = await validar_cola(sesion)
+            aprobacion.despues = {"id_parametro": version, "autoaprobacion": False}
             await liberar_reservas(sesion, id_solicitud)
             # se cambia el estado de la solicitud
             solicitud.estado = "RECHAZADA"
@@ -136,12 +138,21 @@ async def aprobar_solicitud(
                 raise HTTPException(
                     status_code=404, detail="El empleado aprobador no existe."
                 )
-            if not await es_responsable_talento_humano(sesion, datos.id_aprobador):
-                raise HTTPException(
-                    status_code=403,
-                    detail="El aprobador no está habilitado en Talento Humano.",
-                )
+            # comprobamos a quién corresponde decidir y si la nueva regla ya entró en vigor
+            await validar_decisor(sesion, datos.id_aprobador, solicitud.id_empleado)
+            version = await validar_cola(sesion)
             await validar_solicitud_reservable(sesion, solicitud)
+            # la reserva anterior pudo haberse calculado con otra regla
+            # recalculamos dentro de la misma transacción; un error conserva la reserva original
+            if not solicitud.reserva_gestionada:
+                raise HTTPException(
+                    409, "Concilia la solicitud antigua antes de aprobar."
+                )
+            # no ocultamos un saldo manipulado liberando su reserva antes de comprobarlo
+            await obtener_resumen_saldo(sesion, solicitud.id_empleado)
+            if solicitud.id_parametro_reserva != version:
+                await liberar_reservas(sesion, id_solicitud)
+                await reservar_dias(sesion, solicitud)
             await descontar_reservas(sesion, solicitud)
             decision = Aprobacion(
                 id_solicitud=id_solicitud,
@@ -151,6 +162,7 @@ async def aprobar_solicitud(
                 observacion=datos.observacion,
                 fecha=datetime.now(timezone.utc).replace(tzinfo=None),
             )
+            decision.despues = {"id_parametro": version, "autoaprobacion": False}
             solicitud.estado = "APROBADA"
             decision = await insertar_aprobacion(sesion, decision)
             await guardar_cambios_solicitud(sesion, solicitud)
