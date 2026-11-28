@@ -31,6 +31,9 @@ class Configuracion(BaseSettings):
     db_user: str = Field(min_length=1)
     # contraseña de la base y uso de secretStr para que la contraseña no aparesca,(no es un cifrado)
     db_password: SecretStr
+    directorio_pdf_vacaciones: Path | None = None
+    actor_vacaciones_local: int | None = Field(default=None, gt=0, le=9223372036854775807)
+
     # funcion para conectar la base de datos.
 
     def url_base_datos(self):

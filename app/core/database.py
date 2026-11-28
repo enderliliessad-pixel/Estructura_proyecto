@@ -6,17 +6,8 @@ from fastapi import Request
 
 # herramientas de sqlalchemy para poder crear y asegurar sesiones
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import DeclarativeBase
 
 from app.core.config import Configuracion
-
-
-# creamos una clase principal llamada base
-# utilizamos DeclarativeBase para decir que la clase se use como plantilla para decir cual es una tabla
-# de sql y cual no
-class Base(DeclarativeBase):
-    # pass para indicar que esta clase no hace nada mas que ser una plantilla
-    pass
 
 
 # función para crear conexion
