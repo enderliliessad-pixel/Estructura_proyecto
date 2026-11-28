@@ -1,45 +1,22 @@
-from sqlalchemy import BigInteger, Boolean, Date, column, select, table
+from datetime import datetime
+
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.vacaciones.saldos.model import Saldo
 
-
-# funcion para consultar el saldo y trae una lista
-async def consultar_saldos_por_empleado(
-    sesion: AsyncSession, id_empleado: int
-) -> list[Saldo]:
-    # la consulta con la base de datos
-    consulta = (
-        # seleccionar la tabla saldo
-        # donde el id empleado sea igual a id empleado
-        # ordenamos el salod por su id de menor a mayor
-        select(Saldo)
-        .where(Saldo.id_empleado == id_empleado)
-        .order_by(Saldo.id_saldo)
-    )
-    # se guarda en resultado la consulta y se devulve una lista
-    resultado = await sesion.scalars(consulta)
-    return list(resultado.all())
-
-
-# consultamos Core sin modificar la fecha de ingreso ni el estado del empleado
-async def consultar_datos_empleado(sesion: AsyncSession, id_empleado: int):
-    empleados = table(
-        "empleados",
-        column("id_empleado", BigInteger),
-        column("fecha_ingreso", Date),
-        column("estado", Boolean),
-        schema="core",
-    )
-    resultado = await sesion.execute(
-        select(empleados.c.fecha_ingreso, empleados.c.estado).where(
-            empleados.c.id_empleado == id_empleado
-        )
-    )
-    return resultado.mappings().one_or_none()
-
-
-# guardamos todos los periodos juntos; el servicio confirma la transaccion
-async def insertar_periodos(sesion: AsyncSession, saldos: list[Saldo]) -> None:
-    sesion.add_all(saldos)
-    await sesion.flush()
+async def consultar_balance_consolidado(
+    sesion: AsyncSession, id_empleado: int, instante: datetime
+):
+    # Una sola sentencia comparte el corte y la misma instantánea de movimientos.
+    resultado = await sesion.execute(text("""
+        SELECT r.*, p.id_saldo, p.inicio, p.acreditacion, p.dias_asignados,
+               p.dias_utilizados, p.dias_reservados,
+               CASE WHEN p.acreditacion <= :dia THEN p.dias_libres
+                    ELSE 0 END AS dias_libres_acreditados
+        FROM core.empleados e
+        CROSS JOIN LATERAL vacaciones_v3.resumen_saldo(e.id_empleado, :instante) r
+        LEFT JOIN vacaciones_v3.balance(:instante) p ON p.id_empleado = e.id_empleado
+        WHERE e.id_empleado = :empleado
+        ORDER BY p.inicio
+    """), {"empleado": id_empleado, "instante": instante, "dia": instante.date()})
+    return resultado.mappings().all()

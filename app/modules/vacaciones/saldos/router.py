@@ -5,117 +5,31 @@ from fastapi import APIRouter, Depends, Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import obtener_sesion
-from app.modules.vacaciones.saldos.schema import (
-    GeneracionPeriodosCrear,
-    GeneracionPeriodosRespuesta,
-    PrevisionRespuesta,
-    ResumenSaldoRespuesta,
-    SaldoRespuesta,
-)
-from app.modules.vacaciones.saldos.service import (
-    generar_periodos,
-    obtener_resumen_saldo,
-    obtener_saldos_por_empleado,
-    prever_descuentos,
-)
-
-# ruta para conectar con el main y uso de prefix para saber la ruta de este controlador
-router = APIRouter(
-    prefix="/saldos",
-    tags=["Saldos"],
-)
+from app.core.identidad import obtener_actor
+from .schema import ResumenSaldoConsolidado
+from .service import obtener_resumen_consolidado
 
 
-# solo acepta peticiones de revision, lectura o obtencion de datos.
-@router.get(
-    # se solicita el id del empleado
-    "/{id_empleado}",
-    # indicamos que los datos deben tener el formato de la lista
-    response_model=list[SaldoRespuesta],
-    # documentacion
-    summary="Consultar saldos de un trabajador",
-    description=(
-        "Devuelve los saldos registrados del trabajador. "
-        "Si no tiene registros, devuelve una lista vacía."
-    ),
-)
-# funcion async para indicar que el empleado tiene ue tener un numero mayor o igual 1 y menor o igual al otro
-# abrimos una sesion a traves de la funcion y decimos que va a enviar una lista
-async def consultar_saldos(
-    id_empleado: Annotated[int, Path(ge=1, le=9223372036854775807)],
-    sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
-) -> list[SaldoRespuesta]:
-    # Se pasa el id del empleado y la sesion
-    return await obtener_saldos_por_empleado(sesion, id_empleado)
+router = APIRouter(prefix="/saldos", tags=["Saldos consolidados"])
 
 
-# documentacion para consultar saldo
 @router.get(
     "/{id_empleado}/resumen",
-    response_model=ResumenSaldoRespuesta,
-    summary="Consultar saldos por período y total acreditado",
-    description="Suma únicamente saldos ya acreditados. Requiere fechas y cantidades completas y consistentes.",
+    summary="Consultar el saldo consolidado por empleado",
+    description="Corte de hoy o al cierre de una fecha pasada en America/Guayaquil. "
+                "El anticipo se informa aparte del saldo disponible.",
     responses={
-        404: {"description": "El empleado no existe."},
-        409: {"description": "Revisar los datos de los saldos."},
+        404: {"description": "El empleado no existe en Core."},
+        401: {"description": "Falta la identidad del actor."},
+        403: {"description": "El saldo corresponde a otro empleado."},
+        409: {"description": "El historial de períodos no cubre el corte."},
+        503: {"description": "Faltan objetos del esquema consolidado."},
     },
 )
-# funcion para consultar el resumen de saldo
-async def consultar_resumen_saldo(
+async def consultar_resumen_consolidado(
+    actor: Annotated[int, Depends(obtener_actor)],
     id_empleado: Annotated[int, Path(ge=1, le=9223372036854775807)],
     sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
-) -> ResumenSaldoRespuesta:
-    return await obtener_resumen_saldo(sesion, id_empleado)
-
-
-# documentacion para consultar prevision de saldo
-@router.get(
-    "/{id_empleado}/prevision",
-    response_model=PrevisionRespuesta,
-    summary="Prever el descuento desde los períodos más antiguos",
-    description=(
-        "Solo consulta: no aprueba, no reserva y no modifica saldos. Usa días acreditados hoy, "
-        "y el anticipo permitido del período en curso, descontando las reservas activas. "
-        "fecha_fin es el último día de ausencia. Identidad y roles pendientes de Core."
-    ),
-    responses={
-        404: {"description": "El empleado no existe."},
-        409: {"description": "Revisar los datos de los saldos."},
-    },
-)
-
-# funcion para consultar prevision
-async def consultar_prevision(
-    id_empleado: Annotated[int, Path(ge=1, le=9223372036854775807)],
-    fecha_inicio: date,
-    fecha_fin: date,
-    sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
-) -> PrevisionRespuesta:
-    return await prever_descuentos(sesion, id_empleado, fecha_inicio, fecha_fin)
-
-
-# ruta para generar periodos sin volver a asignar los dias de saldos ya existentes
-@router.post(
-    "/{id_empleado}/periodos",
-    response_model=GeneracionPeriodosRespuesta,
-    summary="Generar períodos y asignar días por antigüedad",
-    description=(
-        "Operación local de Talento Humano; identidad autenticada pendiente de Core. "
-        "Crea los períodos faltantes hasta el que está en curso y conserva los existentes. "
-        "Requiere apertura histórica antes de generar si existen años anteriores. "
-        "Los períodos omitidos al corte se revisan con TH y no se inventan como saldo libre. "
-        "En el primer año, sin saldos anteriores, motivo_inicio y referencia_inicio permiten "
-        "iniciar el control desde el ingreso. No se ejecuta en segundo plano."
-    ),
-    responses={
-        403: {"description": "Responsable no habilitado."},
-        404: {"description": "El empleado no existe."},
-        409: {"description": "Revisar empleado o saldos existentes."},
-    },
-)
-async def registrar_periodos(
-    id_empleado: Annotated[int, Path(ge=1, le=9223372036854775807)],
-    datos: GeneracionPeriodosCrear,
-    sesion: Annotated[AsyncSession, Depends(obtener_sesion)],
-) -> GeneracionPeriodosRespuesta:
-    return await generar_periodos(sesion, id_empleado, datos)
+    fecha_consulta: date | None = None,
+) -> ResumenSaldoConsolidado:
+    return await obtener_resumen_consolidado(sesion, id_empleado, fecha_consulta, actor)
