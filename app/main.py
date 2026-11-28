@@ -4,24 +4,23 @@ from fastapi import FastAPI
 
 from app.core.config import Configuracion, obtener_configuracion
 from app.core.database import crear_conexion, crear_sesiones
+from app.modules.vacaciones.calendario.router import router as calendario_router
+from app.modules.vacaciones.consultas.router import router as consultas_router
+from app.modules.vacaciones.documentos.router import router as documentos_router
+from app.modules.vacaciones.documentos.firmas import VerificadorFirmas
 from app.modules.diagnostico.router import router as diagnostico_router
-from app.modules.vacaciones.empleados.router import router as empleados_router
-from app.modules.vacaciones.ajustes.router import router as ajustes_router
-from app.modules.vacaciones.aprobaciones.router import router as aprobacion_router
-from app.modules.vacaciones.calculos.router import router as calculo_router
-from app.modules.vacaciones.feriados.router import router as feriado_router
-from app.modules.vacaciones.historicos.router import router as historicos_router
-from app.modules.vacaciones.parametros.router import router as parametros_router
-from app.modules.vacaciones.regularizaciones.router import (
-    router as regularizaciones_router,
-)
-from app.modules.vacaciones.permisos.router import router as permiso_router
-from app.modules.vacaciones.saldos.router import router as saldo_router
-from app.modules.vacaciones.solicitudes.router import router as solicitud_router
+from app.modules.vacaciones.pendientes import router as pendientes_router
+from app.modules.vacaciones.permisos.v2.router import router as permisos_consolidados
+from app.modules.vacaciones.reglas.router import router as reglas_router
+from app.modules.vacaciones.saldos.lecturas_apertura import router as lecturas_apertura
+from app.modules.vacaciones.saldos.periodos import router as periodos_router
+from app.modules.vacaciones.saldos.router import router as saldos_router
+from app.modules.vacaciones.solicitudes.v2.archivos import DirectorioPDF
+from app.modules.vacaciones.solicitudes.v2.router import router as solicitudes_consolidadas
 
 
 # crearmos una funcion que traiga la configuracion o nada si no resive datos.
-def crear_app(configuracion: Configuracion | None = None) -> FastAPI:
+def crear_app(configuracion: Configuracion | None = None, *, verificador_firmas: VerificadorFirmas | None = None) -> FastAPI:
     # usamos el asynccontextmanager para definir el momento de aranque y cierre del servidor
     @asynccontextmanager
     async def produccion_app(app: FastAPI):
@@ -39,6 +38,10 @@ def crear_app(configuracion: Configuracion | None = None) -> FastAPI:
             # uso de try para indicar que se guarde la conexion
             app.state.sesiones = crear_sesiones(conexion)
 
+            app.state.actor_vacaciones_local = ajustes.actor_vacaciones_local
+            if ajustes.directorio_pdf_vacaciones is not None:
+                app.state.lector_pdf = DirectorioPDF(ajustes.directorio_pdf_vacaciones)
+
             yield
         # uso de await para cerrar cualquier operacion una vez se apague el servidor
         finally:
@@ -47,32 +50,30 @@ def crear_app(configuracion: Configuracion | None = None) -> FastAPI:
 
     # interfaz visual del fastAPI
     aplicacion = FastAPI(
-        title="API de Vacaciones",
+        title="ITQConecta · Vacaciones, Permisos y Talento Humano",
         version="0.1.0",
         description=(
-            "Gestión de solicitudes, feriados y consultas de saldos por período. "
+            "Gestión de solicitudes de vacaciones, permisos y saldos por período. "
             "Reservas, anticipos, reglas con vigencia y operaciones documentadas de TH. "
             "Identidad y permisos de sesión pendientes de integración con Core; los IDs recibidos no autentican al usuario."
         ),
         lifespan=produccion_app,
     )
 
-    # Dirección común para las rutas del módulo.
-    prefijo = "/api/v1/vacaciones"
-    # las rutas con el prefijo
-    aplicacion.include_router(diagnostico_router, prefix=prefijo)
-    aplicacion.include_router(calculo_router, prefix=prefijo)
-    aplicacion.include_router(saldo_router, prefix=prefijo)
-    aplicacion.include_router(solicitud_router, prefix=prefijo)
-    aplicacion.include_router(aprobacion_router, prefix=prefijo)
-    aplicacion.include_router(feriado_router, prefix=prefijo)
-    aplicacion.include_router(permiso_router, prefix=prefijo)
-    aplicacion.include_router(ajustes_router, prefix=prefijo)
-    aplicacion.include_router(empleados_router, prefix=prefijo)
+    aplicacion.state.verificador_firmas = verificador_firmas
 
-    aplicacion.include_router(historicos_router, prefix=prefijo)
-    aplicacion.include_router(parametros_router, prefix=prefijo)
-    aplicacion.include_router(regularizaciones_router, prefix=prefijo)
+    prefijo = "/api/v2/vacaciones"
+    aplicacion.include_router(diagnostico_router, prefix=prefijo)
+    aplicacion.include_router(calendario_router, prefix=prefijo)
+    aplicacion.include_router(consultas_router, prefix=prefijo)
+    aplicacion.include_router(reglas_router, prefix=prefijo)
+    aplicacion.include_router(saldos_router, prefix=prefijo)
+    aplicacion.include_router(periodos_router, prefix=prefijo)
+    aplicacion.include_router(lecturas_apertura, prefix=prefijo)
+    aplicacion.include_router(documentos_router, prefix=prefijo)
+    aplicacion.include_router(permisos_consolidados, prefix=prefijo)
+    aplicacion.include_router(solicitudes_consolidadas, prefix=prefijo)
+    aplicacion.include_router(pendientes_router, prefix=prefijo)
 
     return aplicacion
 

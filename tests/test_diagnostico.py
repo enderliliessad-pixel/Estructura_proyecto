@@ -26,26 +26,26 @@ def cliente(monkeypatch):
 
 
 def test_estado_api_no_consulta_base(cliente):
-    respuesta = cliente[0].get('/api/v1/vacaciones/estado')
+    respuesta = cliente[0].get('/api/v2/vacaciones/estado')
     assert respuesta.status_code == 200
     assert respuesta.json()['estado'] == 'ok'
     cliente[1].assert_not_awaited()
 
 
 def test_estado_base_disponible(cliente):
-    respuesta = cliente[0].get('/api/v1/vacaciones/estado/bd')
+    respuesta = cliente[0].get('/api/v2/vacaciones/estado/bd')
     assert respuesta.status_code == 200
     cliente[1].assert_awaited_once_with(cliente[2])
 
 
 def test_estado_base_no_disponible(cliente):
     cliente[1].return_value = False
-    assert cliente[0].get('/api/v1/vacaciones/estado/bd').status_code == 503
+    assert cliente[0].get('/api/v2/vacaciones/estado/bd').status_code == 503
 
 
 @pytest.mark.parametrize('error', [SQLAlchemyError('detalle interno'), OSError('detalle interno'), TimeoutError('detalle interno')])
 def test_error_base_no_expone_detalles(cliente, error):
     cliente[1].side_effect = error
-    respuesta = cliente[0].get('/api/v1/vacaciones/estado/bd')
+    respuesta = cliente[0].get('/api/v2/vacaciones/estado/bd')
     assert respuesta.status_code == 503
     assert 'detalle interno' not in respuesta.text
