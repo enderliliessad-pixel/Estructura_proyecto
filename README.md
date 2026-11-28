@@ -1,6 +1,307 @@
-# API de Vacaciones — ITQ Conecta
+# ITQConecta · Vacaciones, Permisos y Talento Humano
 
 Backend desarrollado con FastAPI, SQLAlchemy y PostgreSQL para gestionar solicitudes de vacaciones, saldos por período, reservas, aprobaciones, permisos por horas, ajustes y apertura de datos históricos.
+
+## Bloque 3 · Provisión y apertura de saldos
+
+El TH asignado al trabajador realiza estas operaciones usando su identidad de sesión. La primera establece o completa los períodos desde el ingreso hasta la fecha actual en Quito. La segunda incorpora la situación certificada al comenzar el control. Ambas responden 200 con los IDs creados y conservados. Un reintento completo conserva los registros y sus respaldos.
+
+| Ruta | Uso |
+|---|---|
+| POST /api/v2/vacaciones/saldos/{id_empleado}/periodos | Sin cuerpo. Para un trabajador nuevo sin saldo previo, llamar al iniciar su control y al cumplirse cada aniversario. También completa una serie ya iniciada. |
+| POST /api/v2/vacaciones/historicos/{id_empleado}/apertura | Para trabajadores con saldo previo, llamar antes de la provisión ordinaria. TH presenta el corte, la huella SHA-256 de la certificación PDF y los importes históricos por período. |
+
+La provisión es explícita. El módulo permite que TH la repita y que la integración la invoque al cumplir el aniversario. Un GET de saldo o previsión sigue siendo de solo lectura. Para un trabajador con un aniversario cumplido y sin períodos registrados, el POST ordinario devuelve 409 e indica que hace falta la apertura. Si existe consumo previo durante el primer año, TH debe usar también la apertura antes de generar la serie.
+
+En la apertura, cada inicio corresponde a un aniversario calculado desde la fecha de ingreso original. Se declaran todos los períodos que hayan empezado hasta el corte, incluido el período en curso. Para cada uno se indican los días asignados y los utilizados al corte (incluidos los anticipos ya imputados). La cifra asignada al período en curso representa su asignación anual; el cupo anticipable conserva el cálculo proporcional. Los días disponibles históricos por sí solos no identifican los períodos de origen. Si TH solo dispone de un total global, debe certificar la distribución antes de registrarla. Para un período agotado se certifica el importe utilizado completo.
+
+Ejemplo de cuerpo para ingreso el 15/09/2024 y corte el 30/09/2025 (reemplazar la huella por la del PDF real):
+
+```json
+{
+  "fecha_corte": "2025-09-30",
+  "sha256_respaldo": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "periodos": [
+    {"inicio":"2024-09-15","dias_asignados":15,"utilizados_apertura":4.5},
+    {"inicio":"2025-09-15","dias_asignados":15,"utilizados_apertura":0}
+  ]
+}
+```
+
+El saldo acreditado del ejemplo al corte es 10,5 días. El respaldo se prepara en el directorio privado con la clave `vacaciones/{id_empleado}/{sha256}.pdf`. TH verifica su contenido institucional; el backend comprueba la identidad de sesión, los bytes y la huella, y enlaza el mismo archivo a los períodos certificados. La identificación del certificante debe constar en el PDF. El esquema vigente guarda el corte y el archivo en cada período; no tiene una columna de actor de apertura. La operación no verifica firmas acreditadas.
+
+La apertura también provisiona los períodos posteriores al corte hasta hoy según los parámetros vigentes. Para una puesta en marcha, elegir un corte que incluya el consumo histórico conciliado. Cualquier ausencia posterior pendiente de registro sigue su propio trámite. Un corte anterior a la apertura no permite reconstruir un saldo histórico. Una certificación diferente sobre un período ya registrado devuelve 409 y revierte toda la operación. Se conserva el procedimiento pendiente con TH para rectificaciones.
+
+La instalación que ya tiene el SQL 14 utiliza las tablas y funciones existentes. Debe existir un parámetro con vigencia aplicable al inicio de cada período, incluso para la apertura, por la validación vigente de PostgreSQL. El rol de conexión requiere las lecturas existentes de Core, responsables, archivos y saldos, EXECUTE sobre vacaciones_v3.verificar_serie(bigint,date), INSERT sobre las columnas id_empleado, inicio, acreditacion, dias_asignados, utilizados_apertura, corte_apertura y respaldo_apertura de vacaciones_v3.saldos, y el permiso de registro de archivos usado en el alta documental.
+
+
+## Bloque 2 · Calendario, cálculo de días y previsión
+
+En una instalación del Bloque 1 ejecuta completo `sql/14_v3_calendario_prevision.sql` con el propietario de las funciones. Para una instalación nueva usa el consolidado actualizado. La migración comparte entre el alta y la consulta las funciones de cómputo de días y de división entre documentos. El alta conserva el bloqueo del calendario y la copia de los feriados de la solicitud. Editar el calendario afecta los futuros cálculos y conserva las copias documentales anteriores.
+
+| Método y ruta relativa a /api/v2/vacaciones | Uso |
+|---|---|
+| GET /feriados | Calendario ordenado por fecha, incluidas fechas de carácter no obligatorio |
+| GET /feriados/{fecha} | Detalle por fecha ISO |
+| POST /feriados | Alta por TH. El cuerpo requiere fecha, descripcion y obligatorio |
+| PUT /feriados/{fecha} | Edición completa por TH. La URL identifica la fecha actual y el cuerpo contiene la fecha resultante. Una fecha duplicada devuelve 409 |
+| GET /calculos/dias | fecha_inicio y fecha_fin inclusivas. Devuelve días calendario, días computables y fechas excluidas |
+| GET /saldos/{id_empleado}/prevision | Cobertura al instante de consulta para las fechas solicitadas. Requiere al titular o a su TH asignado |
+
+El calendario es institucional. Puede mantenerlo un actor registrado como empleado responsable con rol TH en `vacaciones_v3.responsables`. Las lecturas de calendario y cálculo requieren identidad. La fecha es la clave. Una fecha con `obligatorio=false` sigue en el calendario y cuenta en el goce. El esquema carece de un estado administrativo de activación.
+
+La previsión admite `fecha_inicio`, `fecha_fin`, `permite_anticipo` (por defecto false) y el ajuste opcional `cupo_redondeado_th` para el TH asignado. El máximo por solicitud es 15 días computables. El resultado informa la cobertura normal, el anticipo cubierto y los días faltantes. Cuando falta cobertura, `tramos` es una lista vacía para evitar preparar formularios incompletos. La previsión informa cobertura contable. Al registrar la solicitud se verifican de nuevo saldo, fechas, cruces, preaviso y documentos.
+
+El rol técnico necesita SELECT en el calendario y responsables, las lecturas y ejecución que usa el resumen de saldos, EXECUTE en las funciones calendario_goce(date,date), tramos_goce(date,date,date[],numeric) y fuentes(bigint,timestamptz,numeric), y para mantenimiento INSERT y UPDATE sobre fecha, descripcion y obligatorio en vacaciones_v3.feriados. Las designaciones de TH se verifican con el actor de la petición.
+
+
+## Consultas por trabajador sobre vacaciones_v3
+
+Prefijo común `/api/v2/vacaciones`. Los listados y el historial aceptan `limite` (25 por defecto, máximo 100) y `desplazamiento` (0 por defecto).
+
+| Método y ruta | Acceso | Contenido |
+|---|---|---|
+| GET /solicitudes/empleados/{id_empleado} | Titular o TH asignado | Vacaciones, incluidas las pendientes, con su cabecera y documentos |
+| GET /solicitudes/{id_solicitud}/resultado | Titular o TH asignado | Motivo, fecha de presentación, rango, justificación del preaviso, opción de anticipo, solicitud sustituida, tramos y fuentes |
+| GET /permisos/empleados/{id_empleado} | Titular o TH asignado | Permisos del trabajador con documento y estado |
+| GET /permisos/empleados/{id_empleado}/resumen | Titular o TH asignado | Minutos imputables vigentes, pendientes, convertidos vigentes y reintegrados históricos |
+| GET /ajustes/empleados/{id_empleado} | TH asignado | Versiones corregidas, cierres correctores, cancelaciones por fecha y reintegros por reserva |
+
+Los minutos imputables vigentes son la suma de pendientes y convertidos vigentes. Los minutos reintegrados son un acumulado histórico y pueden haber vuelto a convertirse. En el historial, un reintegro identifica su reserva en `id_movimiento`, los documentos involucrados y el período o crédito de origen. Los eventos documentales sin descuento de días llevan las referencias de fuente en nulo.
+
+En instalaciones con permisos por columna, el rol del backend necesita SELECT sobre las columnas consultadas en solicitudes, estado_documentos, documentos_solicitud, responsables, permisos, versiones, cierres_permiso, minutos_pendientes, minutos_convertidos, cancelaciones_parciales, reservas_por_periodo, reintegros y reversiones_horas de vacaciones_v3. La entrega no requiere cambios de estructura.
+
+## Reglas para el formulario de vacaciones
+
+El formulario puede consultar `GET /api/v2/vacaciones/reglas` al abrir una solicitud normal, anticipada o mixta. La respuesta HTTP 200 contiene dos listas de texto comunes a los trabajadores.
+
+| Campo | Uso en el formulario |
+|---|---|
+| `reglas_al_solicitar` | Mostrar las tres indicaciones de TH sobre anticipo, permisos por horas y fechas de ausencia. |
+| `condiciones` | Mostrar el detalle del preaviso, cálculo proporcional, antigüedad, límite por solicitud, documentos, respaldos y créditos. |
+
+La consulta funciona sin parámetros y puede repetirse.
+
+## Actualización 13 · Saldo y cierre documental en v2
+
+Para actualizar una base que ya tiene el bloque 12, ejecuta completo `sql/13_v3_integridad_documental.sql` en DBeaver como propietario de las funciones. El script reemplaza tres funciones en una transacción y se puede repetir. Para instalaciones nuevas, el consolidado ya incluye el bloque. Copia el backend actualizado, conserva tu configuración local y reinicia Uvicorn. El rol del backend necesita la lectura de `vacaciones_v3.responsables` y `vacaciones_v3.efectos_documento` del flujo documental existente.
+
+- El titular y el responsable de TH asignado pueden consultar el resumen de saldo, incluido el corte histórico. Sin identidad se devuelve 401. Un tercero recibe 403.
+- El acuse final exige resolución APROBADA y efecto APLICADO. Un anticipo aprobado en espera del normal o liberado tras su rechazo devuelve 409. Repetir el archivo con el mismo PDF, referencia y responsable devuelve el mismo acuse. PostgreSQL también cierra versiones e intervenciones en tramos liberados por dependencia.
+- Antes del primer aniversario se puede solicitar anticipo proporcional con cupo y aprobación. Para los permisos por horas rige la jornada local de Quito de lunes a viernes, de 08:00 a 16:00 del mismo día. Cada 480 minutos imputables equivalen a un día.
+- `fecha_fin` es el último día de ausencia. Para regresar el lunes tras salir el viernes, envía viernes–domingo (tres días si no hay feriados obligatorios). Para regresar el miércoles tras salir el lunes, con martes feriado obligatorio, envía lunes–martes (un día). Navidad usa el calendario de feriados y los rangos de vacaciones de la planificación institucional.
+
+La migración valida las nuevas escrituras. Si se usó el archivo antes de este bloque, esta consulta de solo lectura identifica acuses previos que TH debe revisar:
+
+```sql
+SELECT a.documento, a.referencia_fisica, e.decision_documental, e.efecto
+FROM vacaciones_v3.archivo_expediente a
+JOIN vacaciones_v3.estado_documentos e ON e.id = a.documento
+WHERE e.decision_documental IS DISTINCT FROM 'APROBADA' OR e.efecto <> 'APLICADO';
+```
+
+## Actualización 12 de vacaciones_v3
+
+En una base con la migración 11 aplicada, detén Uvicorn y ejecuta **todo** `sql/12_v3_validaciones_permisos_cruces.sql` en DBeaver como propietario de los objetos de v3. En una base nueva usa el consolidado actualizado después de instalar las dependencias de Core. La migración se puede repetir. No requiere cargar datos.
+
+Los dos CHECK de `permisos` se validan también contra filas previas. Si una incumple, PostgreSQL revierte la migración. Para localizar los registros afectados y revisarlos con TH:
+
+```sql
+SELECT solicitud, id_empleado, desde, hasta
+FROM vacaciones_v3.permisos
+WHERE desde::date <> hasta::date OR extract(isodow FROM desde) > 5
+   OR desde::time < time '08:00' OR hasta::time > time '16:00';
+```
+
+Los cruces entre trámites se comprueban en las altas nuevas. Un tramo ocupa su rango inclusivo, aunque un feriado dentro del rango no descuente saldo. Una cancelación libera la fecha de ese documento. Si dos tramos comparten una fecha fraccionada, ambos deben haberla liberado. El cierre contable de minutos tampoco libera la fecha de un permiso aprobado.
+
+Para un rol técnico con privilegios restringidos, sustituye `rol_backend` por el rol de conexión real. El control previo usa la identidad y las lecturas de ese rol:
+
+```sql
+GRANT EXECUTE ON FUNCTION vacaciones_v3.validar_cruce_ausencias(bigint,vacaciones_v3.clase,date,date) TO rol_backend;
+GRANT SELECT (id, solicitud, id_empleado, tipo, inicio, fin, efecto) ON vacaciones_v3.estado_documentos TO rol_backend;
+GRANT SELECT (solicitud, id_empleado, desde) ON vacaciones_v3.permisos TO rol_backend;
+GRANT SELECT (documento, fecha_goce) ON vacaciones_v3.cancelaciones_parciales TO rol_backend;
+```
+
+Copia los archivos de `app` y las pruebas actualizadas, conserva el `.env` local y reinicia Uvicorn. Las rutas y los cuerpos de entrada y salida siguen siendo los mismos. En `POST /api/v2/vacaciones/permisos` y `POST /api/v2/vacaciones/solicitudes`, un cruce devuelve HTTP 422 con la fecha en conflicto. El horario para permisos es local de Quito. Se admite terminar a las 16:00.
+
+## Actualización 11 de vacaciones_v3
+
+Para actualizar desde el bloque de archivo y permisos:
+
+1. Detén Uvicorn y copia los archivos del proyecto conservando tu `.env`, tu entorno virtual y el directorio privado de PDF.
+2. Si ya instalaste el bloque 10, ejecuta el script completo `sql/11_v3_preaviso_y_anulacion_minutos.sql` en DBeaver en la conexión que contiene `vacaciones_v3`. Si tu instalación es anterior al bloque 10, ejecuta primero `sql/10_v3_respaldos_permiso.sql`. Para instalaciones nuevas el consolidado ya incluye ambos cambios.
+3. Si el rol privado del backend tiene permisos por columna, agrega los siguientes al conjunto documentado del bloque 10. Sustituye `rol_backend` por el usuario o rol técnico configurado.
+
+```sql
+GRANT SELECT (id, justificacion_plazo) ON vacaciones_v3.solicitudes TO rol_backend;
+GRANT SELECT (anulados_excepcionales, certificado_medico_aceptado),
+      INSERT (anulados_excepcionales, certificado_medico_aceptado)
+ON vacaciones_v3.cierres_permiso TO rol_backend;
+```
+
+4. Desde la raíz del proyecto ejecuta en PowerShell:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+En `/docs` busca `POST /api/v2/vacaciones/permisos/{permiso}/anulaciones-minutos`. La acción usa el ID del último cierre y la identidad de TH del servidor. Por ejemplo, para anular 120 minutos de un cierre de prueba ya existente:
+
+```json
+{"id_cierre_anterior": 8, "minutos": 120, "motivo": "TH verificó que estos minutos se imputaron por duplicado"}
+```
+
+La actualización agrega dos columnas a los cierres y reemplaza dos funciones de v3 dentro de una transacción. El histórico se conserva. La regla de preaviso incluye el día de envío y el día de inicio cuando son laborales. El cierre de permisos exige tres jornadas laborales completas posteriores a la ausencia. Una anulación crea un cierre nuevo, conserva el motivo y responsable, y devuelve a la fuente los descuentos afectados. Si corresponde, se liquidan nuevamente los minutos legítimos de otros permisos.
+
+## Paso 5 · Consulta de saldo consolidado
+
+`GET /api/v2/vacaciones/saldos/{id_empleado}/resumen` lee `vacaciones_v3`. Acepta `fecha_consulta=AAAA-MM-DD` para consultar un cierre histórico. Por defecto usa el instante actual en Quito. El total disponible incluye los compensatorios libres. El anticipo se informa aparte, con los decimales devueltos por PostgreSQL.
+
+La conexión del backend debe apuntar a la base que ya contiene Core y el esquema creado con `sql/ITQ_vacaciones_consolidado.sql`. El rol de conexión necesita lectura y ejecución sobre las dependencias del resumen. La prueba de privilegios en `tests/test_postgresql_vacaciones_v3.py` muestra las concesiones por objeto. Si un empleado de Core carece de los períodos o la apertura necesarios para el corte, la API devuelve 409.
+
+Para probar la ruta consolidada, carga los datos de ensayo en `vacaciones_v3`. La suite de PostgreSQL crea y elimina su propia base temporal.
+
+Desde la raíz del proyecto, con las dependencias de `requirements-dev.txt` y la variable `VACACIONES_TEST_DATABASE_URL` del entorno de ensayo:
+
+```powershell
+python -m pytest tests/test_postgresql_vacaciones_v3.py -v
+```
+
+## Paso 5 · Crear una solicitud con sus formularios iniciales
+
+`POST /api/v2/vacaciones/solicitudes` registra vacaciones. Las fechas y el motivo pertenecen a la petición. Cada entrada de `documentos` describe el PDF preparado para un tramo y contiene su SHA-256 hexadecimal. Las claves posibles son `VACACIONES` y `ANTICIPADAS`. Un tramo normal puede consumir varios períodos y créditos compensatorios con un solo formulario normal.
+
+Ejemplo de cuerpo para un empleado con 10 días normales y anticipo suficiente. Las huellas son ilustrativas. Las fechas presuponen que el calendario aplicable no contiene feriados obligatorios dentro del rango.
+
+```json
+{
+  "id_empleado": 1,
+  "fecha_inicio": "2027-03-01",
+  "fecha_fin": "2027-03-15",
+  "motivo": "Vacaciones",
+  "permite_anticipo": true,
+  "documentos": {
+    "VACACIONES": {
+      "inicio": "2027-03-01", "fin": "2027-03-10", "dias": 10,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "ANTICIPADAS": {
+      "inicio": "2027-03-11", "fin": "2027-03-15", "dias": 5,
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  }
+}
+```
+
+Si una fecha se comparte entre los tramos, el formulario indica `fraccion_inicio` y `fraccion_fin` (por defecto 0 y 1). El servicio compara el desglose declarado con los tramos que PostgreSQL acaba de reservar. Si los tipos, fechas, días o fracciones difieren, devuelve 409 con el desglose calculado y revierte la transacción. La comprobación se hace sobre los metadatos del formulario. La lectura del binario verifica su cabecera y su huella. La revisión del contenido corresponde al circuito documental.
+
+**Almacenamiento.** El backend lee cada PDF ya preparado bajo la clave inmutable `vacaciones/<id_empleado>/<sha256>.pdf`. Calcula SHA-256 sobre sus bytes y registra la clave, la huella y la versión inicial en la misma transacción que las reservas. La respuesta 201 entrega los identificadores de solicitud, documentos, archivos y versiones, más la cantidad reservada por fuente. Un error revierte los registros de PostgreSQL. El PDF preparado sigue en el almacén para poder reintentar.
+
+Para desarrollo hay un lector opcional de directorio privado, de solo lectura. `DIRECTORIO_PDF_VACACIONES` indica la carpeta raíz. Al preparar los archivos en ella se conserva la estructura de claves y los objetos se mantienen inmutables. En Windows se puede obtener la huella con `(Get-FileHash .\formulario.pdf -Algorithm SHA256).Hash.ToLowerInvariant()`. El adaptador institucional posterior implementará `LectorPDF.abrir(clave)` y se inyectará mediante `obtener_lector_pdf`. Esta ruta no recibe rutas de disco ni sube archivos.
+
+**Actor.** En integración, Core aportará `request.state.id_empleado_autenticado`. Para un ensayo directo por la interfaz de loopback se puede fijar `ACTOR_VACACIONES_LOCAL` en el entorno y abrir el servidor en `127.0.0.1`. Mantener esa variable desactivada en despliegues compartidos o detrás de un proxy. Registrar para otra persona o presentar `cupo_redondeado_th` exige ser el TH designado para el titular. El backend registra el actor real de la versión y PostgreSQL valida el intervalo permitido del redondeo.
+
+La configuración de ambos adaptadores es opcional para iniciar la API y abrir `/docs`. Las pruebas de este bloque están en `tests/test_postgresql_vacaciones_v3.py` y usan archivos y datos temporales. El DDL consolidado ya instalado es suficiente.
+
+## Paso 5 · Intervenir sobre una versión
+
+| Método y ruta bajo `/api/v2/vacaciones` | Resultado |
+| --- | --- |
+| `GET /documentos/{id_documento}` | Tramo con fechas, días, pasos, versiones e intervenciones. Incluye los archivos y huellas de entrada y salida, identidad, medio, fecha, observación, constancia, decisión documental y efecto en el saldo. |
+| `POST /documentos/{id_documento}/versiones/{id_version}/intervenciones` | Registra el paso del actor autenticado y devuelve el documento actualizado. |
+| `POST /documentos/{id_documento}/versiones` | Recibe `id_version_observada` y `sha256` del PDF corregido preparado en el almacén privado. El titular o su TH pueden registrar la corrección. La nueva versión empieza en el primer paso. |
+
+El titular, los actores asignados al documento y su responsable de TH pueden leer el historial. Para intervenir se usa el actor de Core y el orden indicado por `siguiente_paso`. Para el primer paso, `sha256_entrada` es la huella base de la versión. En los demás pasos es la huella de salida de la intervención anterior.
+
+Para observar el formulario, envía por ejemplo `{"orden":1,"decision":"OBSERVADA","medio":"CHECK","sha256_entrada":"<huella real>","observacion":"Corregir el rango indicado en el formulario."}`. Una observación conserva la reserva. Un rechazo requiere motivo y activa la resolución del DDL. La conformidad que exige firma requiere el medio correspondiente y la huella de salida. El jefe marca además `entrega_verificada: true` al dar conformidad a las vacaciones.
+
+**Identidad y firma.** El middleware institucional establece `request.state.id_empleado_autenticado`. La ruta registra al actor que realiza el paso. El servicio de firma institucional se conecta mediante `crear_app(verificador_firmas=...)`, implementando `VerificadorFirmas.verificar(evidencia, lector)` en `documentos/firmas.py`. El proveedor debe vincular el firmante con la identidad de Core, acreditar la decisión sobre ese paso y comprobar la relación entre el PDF recibido y el resultante conservando la cadena previa. Para firma autógrafa escaneada se contrasta la constancia institucional del respaldo físico. Devuelve una referencia auditable de la verificación. Un proveedor ausente devuelve 503 y una evidencia inválida devuelve 422. El verificador de ensayo se usa exclusivamente en los tests.
+
+**Preparar los PDFs en Windows para la prueba final.** En el `.env` de la raíz del proyecto se pueden agregar estas opciones para un ensayo local:
+
+```dotenv
+DIRECTORIO_PDF_VACACIONES=E:/ITQ/PDF_privados
+ACTOR_VACACIONES_LOCAL=1
+```
+
+Guarda la carpeta fuera del sitio web y del repositorio. Da al proceso del backend permiso de lectura y limita la escritura al encargado de preparar archivos. Reinicia Uvicorn después de cambiar el entorno. Usa la identidad local solo en un servidor de ensayo escuchando en `127.0.0.1`.
+
+Con un formulario real en el directorio desde el que ejecutes PowerShell, prepara la copia correspondiente al empleado 1:
+
+```powershell
+$origen = '.\formulario.pdf'
+$huella = (Get-FileHash -LiteralPath $origen -Algorithm SHA256).Hash.ToLowerInvariant()
+$carpeta = 'E:\ITQ\PDF_privados\vacaciones\1'
+New-Item -Path $carpeta -ItemType Directory -Force | Out-Null
+$destino = Join-Path $carpeta "$huella.pdf"
+if (!(Test-Path -LiteralPath $destino)) { Copy-Item -LiteralPath $origen -Destination $destino }
+$huella
+```
+
+En `/docs`, abre `POST /api/v2/vacaciones/solicitudes` y selecciona **Try it out**. El ejemplo precargado es una petición normal de dos días. Reemplaza la huella de ejemplo por la impresa en PowerShell y ajusta el empleado y las fechas a los datos que cargues al final. El 201 contiene los identificadores de documento y versión para intervenir. Cada PDF posterior se prepara bajo el identificador del **titular de la solicitud**, aunque el actor del paso sea otra persona.
+
+## Paso 5 · Consultar la resolución y el impacto por fuente
+
+| Ruta bajo `/api/v2/vacaciones/solicitudes` | Información para el titular |
+| --- | --- |
+| `GET /{id_solicitud}/resultado` | Identifica cada tramo, su rango y fracciones, la decisión y su motivo, el responsable y la versión resuelta, y el efecto con su documento de origen. Cada fuente indica los días aún reservados, consumidos netos, liberados por resolución y reintegrados. |
+| `GET /mis-avisos` | Devuelve un aviso por tramo con efecto definitivo, del más reciente al más antiguo. Acepta `limite` y `desplazamiento`. El identificador de documento identifica el aviso. |
+
+El empleado consulta con la identidad de su sesión. El resultado muestra también el proporcional original y, cuando TH intervino en el redondeo, el cupo y su responsable. Las horas de decisión y efecto se presentan en la zona de Quito. El resumen de saldo existente permite consultar el corte actual o el de una fecha anterior.
+
+La última conformidad o el rechazo disparan la resolución en la transacción de la intervención. PostgreSQL aplica o libera las reservas ya asignadas, siguiendo las fuentes elegidas al crear la solicitud. En una petición mixta, un anticipo aprobado antes del normal presenta decisión `APROBADA` y efecto `PENDIENTE`. Si el normal se rechaza, el anticipo queda liberado. La causa `REQUIERE_NUEVA_SOLICITUD` enlaza con el documento normal que originó la liberación. Si se aprueba el normal y se rechaza el anticipo, el empleado puede gozar del tramo normal.
+
+Para el ensayo final, usa el identificador devuelto por el alta, consulta el resultado antes y después de intervenir y contrástalo con `GET /api/v2/vacaciones/saldos/{id_empleado}/resumen`. El documento conserva su secuencia de pasos y actores asignados según la ruta vigente al presentarse la petición. El envío a correos institucionales y la conexión con identidad y firma de producción corresponden a sus integraciones.
+
+## Paso 5 · Archivo de TH, permisos por minutos y correcciones
+
+**Instalación del bloque 10, previa a la actualización 11.** Ejecuta `sql/10_v3_respaldos_permiso.sql` en la base de desarrollo que contiene `vacaciones_v3`. La migración agrega la variante declarada al permiso y el registro de respaldos presentados con su archivo, actor y fecha. Conserva los certificados y cierres históricos. Los permisos previos quedan con variante sin clasificar. Para una instalación nueva, el consolidado ya incluye estos cambios.
+
+**Rutas de API.** Los siguientes caminos se agregan bajo `/api/v2/vacaciones`. Los PDF se preparan en el almacén privado del titular con la configuración descrita antes.
+
+| Método y ruta | Operación |
+| --- | --- |
+| `POST /permisos` | El titular o su TH identifica la modalidad, el formulario, el intervalo y el motivo. El permiso, su documento, su ruta y la primera versión se confirman juntos. La respuesta entrega `id_permiso` e `id_documento`. El circuito de intervenciones usa este último. |
+| `GET /permisos/{permiso}` | Titular y TH pueden consultar minutos, respaldos, cierres, conversiones y reintegros. El historial identifica los minutos aportados por este permiso y los cargos por fuente del lote entero. |
+| `POST /permisos/{permiso}/respaldos` | Presenta `{"sha256":"<huella del justificativo>"}` y devuelve el identificador del archivo. Adjuntar por segunda vez el mismo PDF conserva la primera presentación. |
+| `POST /permisos/{permiso}/cierres` | TH registra la evaluación con estado, archivo si procede, minutos recuperados y motivo. Para corregir, envía el ID del último cierre en `id_cierre_anterior`. La corrección se agrega al historial. |
+| `POST /permisos/{permiso}/conversiones/{conversion}/reversion` | TH aporta un motivo para revertir por error un lote que contiene minutos del permiso. Una repetición idéntica devuelve el mismo resultado. |
+| `POST /permisos/empleados/{empleado}/liquidar-pendientes` | TH puede volver a liquidar después de que se acredite saldo. Devuelve los días recién convertidos y los minutos restantes del empleado. |
+| `POST /documentos/{id_documento}/archivo` y `GET .../archivo` | TH registra el acuse con `sha256` del PDF final aprobado y `referencia_fisica`. La API verifica los bytes del archivo de la resolución. Una repetición idéntica conserva el acuse. La decisión documental y su efecto contable se consultan por separado. |
+| `POST /documentos/{id_documento}/cancelaciones-parciales` y `GET .../cancelaciones-parciales` | TH registra `fecha_goce`, `autoriza` y `motivo` de una cancelación ya autorizada. La base comprueba la autoridad contra la ruta del documento. Cada devolución identifica la reserva original, el saldo o crédito y los días. |
+
+**Ejemplo de alta de permiso.** En este ejemplo de cuatro horas, el intervalo está expresado en hora de Quito y `hasta` es el extremo exclusivo. Sustituye la huella por la del formulario correspondiente al titular.
+
+```json
+{
+  "id_empleado": 1,
+  "modalidad": "RECUPERABLE",
+  "variante_documental": "HORAS_NORMAL",
+  "desde": "2026-11-09T08:00:00-05:00",
+  "hasta": "2026-11-09T12:00:00-05:00",
+  "motivo": "Permiso personal",
+  "sha256_formulario": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}
+```
+
+**Cuatro variantes y rutas provisionales.** Las vacaciones en días conservan los tipos `VACACIONES` y `ANTICIPADAS`. En horas, el detalle del permiso y la consulta de documento identifican `HORAS_NORMAL` o `HORAS_ANTICIPADA`. La modalidad (`MEDICO`, `RECUPERABLE` o `CARGO_VACACIONES`) es independiente. Ambas variantes por horas usan la ruta vigente de clase `PERMISO`; el solicitante aporta el PDF específico. Las rutas actuales por unidad, cargo y perfil son provisionales y dependen de TH. La etiqueta documental de anticipo por horas no habilita por sí sola un cargo al período superior. El motor del DDL consume períodos acreditados y compensatorios. Si TH autoriza anticipo contable o circuitos propios para horas, habrá que concretar el alcance y adaptar esa regla.
+
+**Cierre y corrección.** Después de la última fecha de ausencia deben transcurrir tres jornadas laborales completas en Quito. Se excluyen sábados, domingos y feriados obligatorios. Se puede presentar evidencia durante el margen. El cierre exige un permiso aprobado. Un respaldo aceptado deja cero minutos imputables. Para los restantes se resta la recuperación de los minutos de ausencia. Cada 480 minutos imputables acumulados permiten consumir un día si hay saldo suficiente. El remanente se conserva. Un cierre corrector puede revertir los lotes afectados y volver a liquidar el remanente. La reversión directa devuelve el saldo y reincorpora los minutos al acumulador; para justificar la ausencia corresponde corregir su cierre. Una cancelación parcial de vacaciones devuelve sólo las fracciones del día autorizado al período o al crédito original.
+
+**Permisos técnicos.** Conserva los permisos del rol privado del backend para el bloque anterior. El nuevo bloque necesita lectura de `permisos`, `respaldos_permiso`, `cierres_permiso`, `minutos_pendientes`, `minutos_convertidos`, `conversiones`, `reversiones_horas`, `reintegros`, `archivo_expediente` y `cancelaciones_parciales` en `vacaciones_v3`. Para escribir, concede al rol únicamente INSERT sobre las columnas de entrada según cada operación:
+
+| Tabla | Columnas de INSERT |
+| --- | --- |
+| `permisos` | solicitud, id_empleado, modalidad, variante_documental, desde, hasta |
+| `respaldos_permiso` | permiso, archivo, presentado_por |
+| `cierres_permiso` | permiso, anterior, documento_presentado, estado_respaldo, recuperados, actor, motivo, certificado_medico_aceptado, anulados_excepcionales |
+| `archivo_expediente` | documento, pdf_final, referencia_fisica, archivado_por |
+| `cancelaciones_parciales` | documento, fecha_goce, autoriza, registra_th, motivo |
+
+El rol técnico también requiere EXECUTE sobre `vacaciones_v3.convertir_horas(bigint)` y `vacaciones_v3.revertir_conversion(bigint,bigint,text,bigint)`. TH queda identificado por el actor del servidor. En una cancelación, `autoriza` identifica a la autoridad cuya autorización registra TH; el registro no constituye una firma electrónica de esa autoridad.
 
 ## Requisitos e instalación
 
@@ -44,41 +345,15 @@ El archivo `.env` contiene configuración local y no debe subirse al repositorio
 
 ## Base de datos
 
-### Orden de los scripts SQL
+Para una base nueva, crea la base si hace falta (script 00), conecta con ella y prepara las dependencias de Core. El script 01 sirve para desarrollo local cuando Core aún no está instalado. Ejecuta después el archivo completo `sql/ITQ_vacaciones_consolidado.sql`. El consolidado incluye los bloques 10 a 14. Los scripts incrementales se conservan para instalaciones anteriores de vacaciones_v3. Si la base llega al bloque 13, aplica ahora el script 14 antes de iniciar esta versión. Después del consolidado o de la actualización a SQL 14, ejecuta `sql/15_v3_tramites_pendientes.sql`. Las cuatro rutas, el permiso que necesita el rol técnico y las pruebas están en [BLOQUE_5.md](BLOQUE_5.md).
 
-| Orden | Archivo | Función |
-|---|---|---|
-| 00 | `sql/00_crear_base.sql` | Crea la base `gestion_vacaciones_itq`. |
-| 01 | `sql/01_core_dependencias.sql` | Crea las dependencias mínimas de Core para ejecutar el módulo de forma independiente. |
-| 02 | `sql/02_vacaciones.sql` | Crea las cinco tablas iniciales del esquema `vacaciones`. |
-| 03 | `sql/03_periodos_y_descuentos.sql` | Añade fechas a los saldos y crea `descuentos_por_periodo`. |
-| 04 | `sql/04_reservas_y_aprobacion.sql` | Crea las reservas por período y los responsables de Talento Humano; añade controles de consistencia. |
-| 05 | `sql/05_periodos_unicos.sql` | Comprueba solapamientos existentes y evita duplicar la fecha de inicio de un período por empleado. |
-| 06 | `sql/06_unificacion_desde_05.sql` | Amplía las tablas existentes para permisos por horas, reversos, correcciones y reintegros. No crea tablas nuevas. |
-| 07 | `sql/07_apertura_historica.sql` | Añade `apertura_historica` a `saldos` y limita la apertura a una por empleado. No crea tablas nuevas. |
-| 08 | `sql/08_operaciones_th_y_parametros.sql` | Crea `parametros`, añade el respaldo de regularizaciones y la versión de reserva, distingue responsables y amplía el historial. |
-| 09 | `sql/09_revision_fechas_y_cancelacion.sql` | Amplía los tipos y controles de `aprobaciones` para revisión de fechas, edición por el trabajador y cancelación documentada. Añade un índice para no reutilizar revisiones. No crea tablas ni columnas. |
+## Decisiones pendientes de Talento Humano
 
-### Instalación en una base nueva
+- Completar la definición de quién solicita, autoriza y registra las vacaciones gozadas omitidas y las rectificaciones históricas, con sus respaldos y su efecto en el saldo.
+- Precisar el procedimiento de cancelación total de trámites ya aprobados. El reintegro por fecha de un documento aplicado ya está disponible.
+- Confirmar las rutas institucionales por área y cargo. La integración con Core aportará las identidades definitivas.
 
-1. Ejecuta el SQL 00 conectado a la base `postgres`, con autocommit y fuera de una transacción.
-2. Conéctate a `gestion_vacaciones_itq`.
-3. Ejecuta el SQL 01 si las dependencias de Core todavía no existen.
-4. Ejecuta los scripts 02, 03, 04, 05, 06, 07, 08 y 09, en ese orden.
-
-El SQL 01 es una preparación local de las dependencias necesarias. Si Core ya proporciona esas tablas, no lo ejecutes sobre ellas.
-
-### Actualización de una base existente
-
-Conserva una copia de respaldo y detén el servidor antes de aplicar las migraciones pendientes.
-
-No vuelvas a ejecutar los scripts de creación 00, 01 o 02 sobre una base ya preparada. Aplica únicamente los scripts que falten. Si ya aplicaste el 08, ejecuta solamente el 09. Si llegaste al 07, ejecuta 08 y 09. Si llegaste al 05, ejecuta 06, 07, 08 y 09, en ese orden. Esta entrega necesita el 09 antes de utilizar los nuevos eventos del historial.
-
-El SQL 06 válido para esta versión es `06_unificacion_desde_05.sql`. No lo combines con los antiguos scripts de tablas separadas para horas, ajustes y reintegros. Si ya se aplicó ese diseño anterior, se debe revisar la base antes de continuar.
-
-Si una migración falla, ejecuta `ROLLBACK`, revisa la causa y corrígela antes de reintentar.
-
-Las migraciones no completan automáticamente las fechas de los saldos antiguos ni reconstruyen las vacaciones utilizadas. Esos datos deben revisarse con Talento Humano.
+La preparación de los formularios por tramo debe coordinarse en la integración. TH dispone de las operaciones de provisión y apertura del Bloque 3. El alta recibe PDF ya preparados y el cálculo de saldo requiere períodos registrados.
 
 ## Arranque y diagnóstico
 
@@ -89,389 +364,9 @@ python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 - Documentación interactiva: http://127.0.0.1:8000/docs
-- Estado de la API: `GET /api/v1/vacaciones/estado`
-- Estado de la conexión: `GET /api/v1/vacaciones/estado/bd`
+- Estado de la API: `GET /api/v2/vacaciones/estado`
+- Estado de la conexión: `GET /api/v2/vacaciones/estado/bd`
 
 La ruta `/estado` no consulta PostgreSQL. La ruta `/estado/bd` ejecuta una consulta de conexión y devuelve 503 si no está disponible.
 
 El diagnóstico no comprueba todas las tablas ni autentica al usuario.
-
-## Rutas disponibles
-
-Todas las rutas de las siguientes tablas utilizan el prefijo:
-
-```text
-/api/v1/vacaciones
-```
-
-Los campos de entrada y los modelos de respuesta se pueden consultar en `/docs`.
-
-### Estado laboral del personal
-
-| Operación | Método y ruta |
-|---|---|
-| Consultar el personal, incluidos activos e inactivos | `GET /empleados` |
-| Filtrar activos | `GET /empleados?estado=true` |
-| Filtrar inactivos | `GET /empleados?estado=false` |
-
-Devuelve `id_empleado`, `fecha_ingreso`, `estado` y `estado_laboral`. Usa `limite` (50 por defecto, máximo 200) y `desplazamiento` para recorrer todas las páginas. `estado_laboral` muestra `ACTIVO`, `INACTIVO` o `SIN_DEFINIR` cuando Core conserva un valor nulo. El dato se lee de `core.empleados.estado`; aquí no se crea otra tabla ni se cambia el estado laboral. El frontend puede utilizar esta consulta para mostrar la sección solicitada por TH. Este ZIP contiene la API, no esa pantalla.
-
-### Solicitudes y aprobaciones
-
-| Operación | Método y ruta |
-|---|---|
-| Listar solicitudes de un empleado | `GET /solicitudes/{id_empleado}` |
-| Crear una solicitud pendiente | `POST /solicitudes` |
-| Consultar una solicitud | `GET /solicitudes/detalle/{id_solicitud}` |
-| Editar una solicitud pendiente | `PUT /solicitudes/detalle/{id_solicitud}` |
-| Cancelar una solicitud pendiente | `PATCH /solicitudes/detalle/{id_solicitud}/cancelar` |
-| Consultar el historial de reservas | `GET /solicitudes/detalle/{id_solicitud}/reservas` |
-| Incorporar la reserva de una solicitud pendiente antigua | `POST /solicitudes/detalle/{id_solicitud}/reserva` |
-| Consultar decisiones | `GET /solicitudes/{id_solicitud}/aprobaciones` |
-| Aprobar y descontar los días reservados | `POST /solicitudes/{id_solicitud}/aprobacion` |
-| Rechazar y liberar la reserva | `POST /solicitudes/{id_solicitud}/rechazo` |
-
-### Saldos, períodos y cálculos
-
-| Operación | Método y ruta |
-|---|---|
-| Consultar saldos | `GET /saldos/{id_empleado}` |
-| Consultar el resumen por períodos | `GET /saldos/{id_empleado}/resumen` |
-| Prever la distribución de días | `GET /saldos/{id_empleado}/prevision` |
-| Generar períodos faltantes | `POST /saldos/{id_empleado}/periodos` |
-| Calcular los días de una ausencia | `GET /calculos/dias` |
-
-### Feriados
-
-| Operación | Método y ruta |
-|---|---|
-| Listar feriados | `GET /feriados` |
-| Consultar un feriado | `GET /feriados/{id_feriado}` |
-| Crear un feriado | `POST /feriados` |
-| Editar un feriado | `PUT /feriados/{id_feriado}` |
-| Activar o desactivar un feriado | `PATCH /feriados/{id_feriado}/estado` |
-
-### Permisos por horas
-
-| Operación | Método y ruta |
-|---|---|
-| Listar permisos de un empleado | `GET /permisos/{id_empleado}` |
-| Crear un permiso pendiente | `POST /permisos` |
-| Consultar acumulación y minutos sobrantes | `GET /permisos/{id_empleado}/resumen` |
-| Consultar el historial de reservas por horas | `GET /permisos/{id_empleado}/reservas` |
-| Consultar un permiso | `GET /permisos/detalle/{id_permiso}` |
-| Editar un permiso pendiente | `PUT /permisos/detalle/{id_permiso}` |
-| Cancelar un permiso pendiente | `PATCH /permisos/detalle/{id_permiso}/cancelar` |
-| Aprobar y convertir las horas acumuladas | `POST /permisos/detalle/{id_permiso}/aprobacion` |
-| Rechazar un permiso | `POST /permisos/detalle/{id_permiso}/rechazo` |
-| Incorporar un permiso pendiente antiguo revisado | `POST /permisos/detalle/{id_permiso}/conciliacion` |
-| Consultar descuentos asociados al permiso | `GET /permisos/detalle/{id_permiso}/descuentos` |
-
-### Ajustes
-
-| Operación | Método y ruta |
-|---|---|
-| Revertir una solicitud aprobada | `POST /ajustes/solicitudes/{id_solicitud}/reverso` |
-| Corregir una solicitud aprobada | `POST /ajustes/solicitudes/{id_solicitud}/correccion` |
-| Revertir un permiso aprobado | `POST /ajustes/permisos/{id_permiso}/reverso` |
-| Corregir un permiso aprobado | `POST /ajustes/permisos/{id_permiso}/correccion` |
-| TH verifica las fechas de una solicitud histórica | `POST /ajustes/solicitudes/{id_solicitud}/revision-fechas` |
-| El trabajador aplica la verificación de fechas | `POST /ajustes/solicitudes/{id_solicitud}/correccion-fechas` |
-| Consultar ajustes, regularizaciones y correcciones históricas | `GET /ajustes/empleados/{id_empleado}` |
-
-### Históricos
-
-| Operación | Método y ruta |
-|---|---|
-| Revisar una propuesta de apertura sin guardarla | `POST /historicos/{id_empleado}/revision` |
-| Confirmar la apertura histórica | `POST /historicos/{id_empleado}/apertura` |
-| Consultar la apertura registrada | `GET /historicos/{id_empleado}/apertura` |
-| Comparar la apertura y los movimientos con los saldos actuales | `GET /historicos/{id_empleado}/conciliacion` |
-| Corregir cantidades de un período de apertura | `POST /historicos/{id_empleado}/correccion` |
-
-### Reglas y regularizaciones de TH
-
-| Operación | Método y ruta |
-|---|---|
-| Consultar regla vigente, programada y espera de decisiones | `GET /parametros` |
-| Programar una versión con respaldo de TH y Financiero | `POST /parametros` |
-| Consultar versiones anteriores | `GET /parametros/historial` |
-| Registrar vacaciones pasadas con respaldo | `POST /regularizaciones/solicitudes` |
-| Registrar permisos pasados con respaldo | `POST /regularizaciones/permisos` |
-
-## Funcionamiento general
-
-### Solicitudes, reservas y descuentos
-
-Las solicitudes pendientes gestionadas por el sistema reservan días por período. La aprobación final registra el descuento y consume la reserva. El rechazo o la cancelación de una solicitud pendiente libera sus reservas.
-
-El cálculo incluye las fechas inicial y final y los fines de semana. Excluye las fechas únicas de los feriados activos registrados. `fecha_fin` representa el último día de ausencia, no el día de regreso.
-
-Al crear una solicitud se puede omitir `dias_solicitados`. Si se envía, debe coincidir con el cálculo del sistema.
-
-El cálculo y la previsión reciben `fecha_inicio` y `fecha_fin` como parámetros de consulta.
-
-La previsión no modifica saldos ni crea reservas. Considera los períodos acreditados, las reservas activas y el anticipo permitido del período en curso. Utiliza primero los períodos antiguos y no constituye una aprobación.
-
-La generación de períodos se ejecuta mediante su endpoint; no es una tarea automática en segundo plano. Conserva los períodos existentes. Si hay años anteriores, exige apertura certificada. Nunca genera como libres períodos omitidos al corte. Para iniciar en el primer año, sin saldos ni actividad anterior, TH envía `motivo_inicio` y `referencia_inicio`; el comprobante de inicio queda en `apertura_historica`.
-
-### Permisos por horas
-
-Los permisos se calculan en minutos. Cada 480 minutos aprobados equivalen a un día de vacaciones y los minutos sobrantes se conservan para la siguiente acumulación.
-
-El sistema registra las reservas correspondientes y los períodos afectados por los descuentos. Los permisos antiguos deben revisarse antes de incorporarlos al flujo gestionado.
-
-### Ajustes
-
-Los ajustes permiten revertir o corregir documentos aprobados compatibles con el flujo gestionado por el sistema.
-
-- El reverso anula el documento y devuelve los días que correspondan según sus movimientos. En permisos, también se recalcula la acumulación de horas.
-- La corrección administrativa existente de una solicitud futura o de un permiso aprobado anula el original y crea un reemplazo aprobado, tras validar al decisor. Las fechas de solicitudes históricas usan el nuevo recorrido de verificación y edición del trabajador, explicado abajo; su reemplazo gestionado queda pendiente de aprobación.
-- Se conserva el responsable, el motivo, el documento original, el reemplazo cuando existe y la información anterior y posterior al ajuste.
-
-Estas operaciones utilizan `aprobaciones` y `descuentos_por_periodo`. No requieren tablas separadas de ajustes o reintegros.
-
-Si alguna validación falla, la transacción se revierte para evitar cambios parciales.
-
-### Históricos
-
-El módulo permite registrar los saldos y minutos sobrantes anteriores al uso del sistema, a partir de información revisada por Talento Humano.
-
-La apertura incluye los períodos, los días asignados, utilizados y disponibles, los minutos sobrantes, la fecha de corte, la referencia de la fuente y el responsable.
-
-Primero se envían los datos a `/revision`. Si la revisión permite continuar, se confirma en `/apertura` incluyendo la `huella_revision` devuelta. Si los datos o el estado de la base cambian, puede ser necesario realizar una nueva revisión.
-
-La apertura está pensada para empleados sin actividad previa registrada en el sistema. No es una importación general de solicitudes antiguas ni permite sobrescribir libremente una apertura existente.
-
-Los datos de control se conservan en `saldos.apertura_historica`, sin crear otra tabla.
-
-La conciliación compara la apertura, sus correcciones documentadas y los movimientos posteriores con los saldos actuales. Informa diferencias; no las corrige automáticamente.
-
-`POST /historicos/{id_empleado}/correccion` modifica las cantidades certificadas de un período ya incluido en la apertura. Solo TH, con motivo, referencia y los valores actuales que revisó. Conserva el comprobante original y los movimientos posteriores. Rechaza cambios que dejan reservas sin saldo. Las fechas, los períodos omitidos al corte y los minutos históricos requieren revisión adicional; esta ruta no los modifica.
-
-### Regularizaciones
-
-Las fechas pasadas se registran en las rutas de regularización. TH aporta el documento, motivo y referencia del registro revisado contra su Excel. Esta referencia se conserva; la API no almacena el archivo firmado ni verifica automáticamente el Excel.
-
-- `incluida_en_apertura: true`: requiere apertura con un corte que cubra la ausencia. Se guarda como `HISTORICA` o `HISTORICO`, sin reservar, descontar ni sumar minutos. TH debe haber confirmado su inclusión en la fuente.
-- `incluida_en_apertura: false`: queda `PENDIENTE`, valida cruces y saldo, y requiere la decisión correspondiente. El respaldo permite tramitar fechas anteriores al corte sin asumir que ya se descontaron.
-
-La misma referencia no puede repetirse para un empleado entre solicitudes y permisos. Los cruces también contemplan documentos históricos. El historial administrativo conserva responsable, motivo, fecha y datos del documento. Si una solicitud histórica existente tiene un error de fecha, TH verifica y el trabajador utiliza las rutas de revisión y corrección de fechas. El registro inicial de vacaciones pasadas que nunca se incorporaron sigue correspondiendo a TH. Los permisos por horas mantienen su recorrido de ajustes; la nueva edición de fechas descrita aquí corresponde a solicitudes de vacaciones en días.
-
-### Reglas con vigencia y solicitudes en cola
-
-`parametros` guarda versiones de la configuración. Conserva los cinco valores anteriores: máximo de anticipo, máximo por solicitud con acumulados, días anuales base, años antes del incremento y máximo anual. La migración conserva los valores anteriores 15, 20, 15, 5 y 30; no los presenta como una nueva norma firmada por TH.
-
-La opción nueva `permitir_anticipo_primer_anio` se guarda dentro de `valores` en cada versión nueva y comienza en `false`. Al leer versiones anteriores que no tienen esa clave, el esquema aplica `false` por compatibilidad. No se reescriben los acuerdos anteriores.
-
-Una versión nueva exige responsables locales de TH y del Vicerrectorado Financiero, motivo, referencia y fecha futura. Solo se admite una versión futura a la vez. Mientras exista, se bloquean aprobación, rechazo y corrección que aprueba un reemplazo. Los documentos siguen `PENDIENTE` y sus reservas se conservan; la cancelación documentada sigue disponible, con la petición y la verificación del responsable competente.
-
-Al llegar la fecha se usan las reglas nuevas, sin tareas programadas ni aprobación automática. Las solicitudes cuya reserva usó otra versión se recalculan al aprobar. Si no cumplen, siguen pendientes y la transacción restaura su reserva. Una reducción del anticipo no borra consumos anteriores.
-
-La equivalencia de horas continúa en **480 minutos por día**. Su cambio con consumos y reintegros anteriores requiere definir con TH la transición del acumulado y ampliar la contabilidad; no se cambió una constante de forma que altere el historial.
-
-## Responsables e integración con Core
-
-La tabla `vacaciones.responsables_talento_humano` conserva la habilitación local y añade `rol`: `TH` o `VICERRECTORADO_FINANCIERO`. Los registros anteriores conservan `TH`. El responsable financiero se configura con su ID real existente; SQL 08 no inventa empleados. Se debe registrar a todo el personal de TH cuyos documentos deba resolver Financiero. El nombre de la tabla se conserva por compatibilidad.
-
-Esta habilitación no autentica a quien realiza la petición. La integración de identidad, sesión, roles y permisos corresponde a Core.
-
-TH decide documentos de empleados ordinarios y el Vicerrectorado Financiero decide vacaciones y permisos del personal registrado como TH. Nadie puede resolver su propio documento. La API registra la decisión final disponible en el módulo. El circuito de firmas previas no está implementado como un flujo de tres aprobadores dentro de esta versión.
-
-## Pruebas
-
-Instala las dependencias de desarrollo y ejecuta:
-
-```powershell
-python -m pip install -r requirements-dev.txt
-python -m pytest tests -q
-```
-
-La suite incluye pruebas con bases de datos de prueba y dependencias sustituidas. Las pruebas de integración con PostgreSQL requieren una configuración específica y pueden aparecer como omitidas si no está disponible.
-
-Las pruebas de PostgreSQL deben utilizar una base exclusiva de pruebas, nunca la base de trabajo.
-
-Para revisar qué pruebas están incluidas en Git:
-
-```powershell
-git ls-files tests
-git status --short
-```
-
-Mantén ignorados `.env`, los entornos virtuales y las cachés. `.env.example` debe contener únicamente valores de ejemplo.
-
-## Actualización del 14 de noviembre de 2026
-
-### Primer año: decisión provisional del proyecto
-
-La primera acreditación ocurre al cumplir un año desde la fecha de ingreso. Por ejemplo: ingreso el **15/11/2026**, primera acreditación el **15/11/2027**, al comenzar el segundo año de servicio. No se espera hasta cumplir dos años.
-
-Hasta la consulta prevista con TH para el lunes **16/11/2026**, se aplica la decisión provisional: antes de ese aniversario se deniegan vacaciones normales y anticipadas. También se aplica a los permisos por horas a cargo de vacaciones, aunque todavía no completen ocho horas. 
-
-- La función `validar_derecho_vacaciones`, en `saldos/service.py`, concentra la validación.
-- En solicitudes nuevas se evalúa la antigüedad **al registrar la petición**. Un trabajador en su primer año tampoco puede eludir el control pidiendo hoy fechas posteriores al aniversario.
-- No hay un máximo de meses de anticipación para solicitar: una persona que ya cumplió el año puede pedir fechas lejanas, siempre que cumpla el resto de controles de saldo y cruce.
-- En regularizaciones que todavía necesitan descuento se comprueba la antigüedad a la fecha de la ausencia. Los registros certificados como ya incluidos en la apertura se conservan como evidencia y no generan un consumo nuevo.
-- La aprobación vuelve a comprobar la condición, incluso si el pendiente se creó con una versión anterior.
-- La generación puede crear el período en curso durante el primer año para llevar su control. Esto no acredita ni habilita su uso.
-- Resumen y previsión devuelven `fecha_primera_acreditacion` y `vacaciones_habilitadas`. Durante el bloqueo, el anticipo disponible es cero y la previsión no propone descuentos.
-- La fecha usa `America/Guayaquil`. Para ingresos del 29 de febrero se conserva el cálculo de aniversario existente: 28 de febrero en años no bisiestos.
-
-**Cambio después de consultar a TH:** si confirma que se permiten anticipos en el primer año, se puede publicar una nueva versión desde `POST /parametros`, conservando los demás valores revisados y poniendo `permitir_anticipo_primer_anio: true`. Se necesitan responsables, motivo, referencia y vigencia futura, como en cualquier acuerdo. Esto habilita el anticipo del período en curso; no adelanta su acreditación ni crea días de años futuros. Mientras la versión está programada se mantiene la cola existente. La opción no cambia sola el lunes.
-
-Si TH define una condición distinta (por ejemplo, cierta antigüedad mínima), habrá que ajustar esta sección central y sus pruebas. La posibilidad de pedir una fecha lejana y la posibilidad de consumir días todavía no acreditados son decisiones diferentes.
-
-### Corrección de fechas: TH verifica y el trabajador modifica
-
-Se distinguen tres operaciones:
-
-| Caso | Responsable y recorrido |
-|---|---|
-| Vacaciones pasadas que nunca se registraron | TH prepara el documento habitual y las incorpora desde `regularizaciones`, indicando si ya estaban descontadas en el Excel/apertura. |
-| Solicitud histórica existente con error de fecha | El responsable competente verifica las fechas propuestas; el trabajador aplica esa revisión sobre su solicitud. |
-| Cantidades equivocadas de un saldo de apertura | Se conserva la operación administrativa existente en `historicos/{id_empleado}/correccion`. No se otorga al trabajador permiso para escribir directamente en saldos. |
-
-Para la segunda operación:
-
-1. TH revisa el documento y envía las fechas exactas a `POST /ajustes/solicitudes/{id_solicitud}/revision-fechas`. Para solicitudes del personal de TH, la revisión corresponde a Financiero. Se guarda un evento `REVISION_FECHAS` con el documento anterior y la propuesta. La solicitud todavía no cambia.
-2. La respuesta devuelve `id_aprobacion`; ese valor se utiliza como `id_revision`.
-3. El trabajador envía su `id_trabajador` e `id_revision` a `POST /ajustes/solicitudes/{id_solicitud}/correccion-fechas`. El servicio comprueba que sea el dueño, que la revisión pertenezca a esa solicitud y que el documento no haya cambiado.
-4. Se registra `EDICION_FECHAS` con el trabajador que ejecutó el cambio, el revisor, el motivo, la referencia y el antes/después. Una revisión solo se utiliza una vez. En estos eventos administrativos, `id_aprobador` identifica al actor del evento; en `EDICION_FECHAS` es el trabajador y no representa una aprobación. El revisor queda identificado aparte en `despues.id_revisor`.
-
-Esta operación corresponde a solicitudes cuya ausencia ya terminó y a fechas corregidas también pasadas. Conserva el motivo original de la solicitud; el motivo de la rectificación queda en el historial. Comprueba que no haya cruces y que las fechas pertenezcan al vínculo laboral.
-
-| Estado y contabilidad del documento | Resultado de la edición |
-|---|---|
-| `PENDIENTE` | Actualiza las fechas, recalcula días y reservas y conserva el estado pendiente. |
-| `APROBADA` con descuentos gestionados | Conserva el original como `ANULADA`, reintegra sus descuentos trazables y crea un reemplazo `PENDIENTE` con una nueva reserva. La modificación del trabajador no aprueba el reemplazo: vuelve al procedimiento habitual de aprobación. |
-| `HISTORICA`, o aprobada antigua sin descuentos gestionados | Corrige las fechas conservando los días certificados. TH debe enviar `dias_certificados` igual al consumo ya registrado. No vuelve a descontar ni altera la apertura. Si cambian las cantidades históricas se necesita revisar también el saldo en su operación específica. |
-
-La anulación, el reintegro, la reserva y el evento se guardan en una transacción. Si existe un cruce, una revisión desactualizada o saldo insuficiente, no queda una corrección parcial. El endpoint antiguo `/correccion` ya no permite que TH modifique directamente las fechas de una solicitud histórica.
-
-Ejemplo de verificación (IDs y referencia ilustrativos; usar los reales):
-
-```json
-{
-  "id_responsable": 2,
-  "fecha_inicio": "2026-10-21",
-  "fecha_fin": "2026-10-22",
-  "motivo": "Fechas verificadas contra la hoja de vacaciones",
-  "referencia": "HOJA-CORREGIDA-EMPLEADO-1"
-}
-```
-
-Para un documento ya contabilizado en la apertura, se añade `dias_certificados` con los días realmente certificados, sin inventar una cantidad a partir del ejemplo. El trabajador aplica la respuesta mediante:
-
-```json
-{
-  "id_trabajador": 1,
-  "id_revision": 25
-}
-```
-
-El número 25 debe reemplazarse por el `id_aprobacion` devuelto por la verificación.
-
-### Cancelación solicitada a TH
-
-El trabajador presenta la petición; TH verifica y ejecuta la cancelación. Para documentos del personal de TH resuelve Financiero. Las rutas de cancelación de pendientes ahora requieren cuerpo JSON:
-
-```json
-{
-  "id_solicitante": 1,
-  "id_responsable": 2,
-  "motivo": "Solicitud de cancelación revisada con el trabajador",
-  "referencia": "SOLICITUD-CANCELACION-001"
-}
-```
-
-`id_solicitante` debe ser el dueño del documento. Se registra `CANCELACION` en el historial y se liberan las reservas sin crear descuentos. Las rutas `/reverso` para documentos aprobados requieren los mismos campos; conservan su evento `REVERSO` y los reintegros existentes. La referencia identifica el respaldo recibido por TH; no hay carga de archivos firmados ni un nuevo sistema de firmas electrónicas.
-
-**Cambio de contrato para el frontend:** `PATCH /solicitudes/detalle/{id}/cancelar`, `PATCH /permisos/detalle/{id}/cancelar` y los dos `POST /ajustes/.../{id}/reverso` requieren esos cuatro campos. Una petición sin cuerpo ya no cancela. Swagger muestra los esquemas actualizados.
-
-### Reglas y fuentes para la tesis
-
-Esta tabla diferencia las respuestas de TH, la decisión provisional del desarrollador y los controles técnicos. 
-
-| Regla o decisión | Fuente / estado | Aplicación |
-|---|---|---|
-| TH incorpora vacaciones pasadas omitidas y prepara el documento habitual. | Confirmado por TH. | Regularizaciones con responsable, motivo y referencia. |
-| Se utilizan los documentos habituales de aprobación para estos registros. | Confirmado por TH. | Se conserva su referencia; el circuito de firmas se realiza fuera de esta API. |
-| El Excel y las hojas permiten comprobar si una ausencia ya se descontó. | Procedimiento actual descrito por TH. | Declaración `incluida_en_apertura`; no se inventa una importación del Excel todavía no entregado. |
-| TH verifica la solicitud histórica con error y el trabajador modifica la fecha. | Aclaración expresa del usuario sobre las respuestas de TH. | Revisión y edición separadas, con ambos participantes en el historial. |
-| La Vicerrectora Financiera valida los procesos vacacionales del personal de TH, incluidos permisos por horas y anticipados. | Confirmado por TH. | Se conserva la validación del decisor; no se permite autoaprobar. |
-| No hay máximo de anticipación en el calendario para pedir vacaciones. | Confirmado por TH. | No se introduce un límite de meses o días hasta la fecha solicitada. |
-| La primera acreditación se produce al cumplir un año desde el ingreso. | Regla confirmada y reiterada por el usuario. | Fecha de aniversario y períodos acreditados. |
-| Antes del primer aniversario se deniegan vacaciones normales y anticipadas. | **Decisión provisional del desarrollador**, pendiente de consulta sobre anticipos el 16/11/2026. | Opción `permitir_anticipo_primer_anio = false`. |
-| La cancelación se solicita a TH para que verifique y cancele. | Confirmado por TH. | Solicitante, responsable, motivo, referencia e historial. |
-| Mostrar si cada trabajador está activo o inactivo. | Solicitud expresa de TH. | Consulta de `core.empleados.estado`; un nulo se informa como sin definir. |
-| TH y Financiero acuerdan los cambios de reglas y determinan o comunican su vigencia. | Confirmado por TH. | Versiones de parámetros con responsables y respaldo. |
-| Las solicitudes quedan en cola hasta que rija la nueva regla y se tramitan con ella. | Confirmado por TH. | Pendientes conservados y decisiones sujetas a la nueva versión. |
-| Ocho horas de permiso equivalen a un día; se conservan los minutos sobrantes. | Confirmado previamente por TH. | Contabilidad existente de 480 minutos. |
-| Consumo de períodos más antiguos primero. | Confirmado previamente por TH. | Distribución de días entre períodos. |
-| Se cuentan ambos extremos y fines de semana; se excluyen feriados. | Confirmado previamente por TH. | Cálculo de días y calendario de feriados. |
-| Acumulación hasta tres años y uso en el cuarto. | Información comunicada por TH. | No se introduce borrado ni caducidad automática; faltan las condiciones concretas para automatizar su aplicación. |
-| Conservar el antes/después y evitar descuentos repetidos. | Control técnico y recomendación del profesor. | Historial, transacciones y comprobaciones de integridad. |
-
-Los valores iniciales `maximo_anticipo=15`, `maximo_acumulados=20`, `dias_base=15`, `anios_para_incremento=5` y `maximo_anual=30` son los heredados del proyecto. Este cambio no los convierte en nuevas reglas confirmadas por TH. En particular, `maximo_acumulados` es el máximo por solicitud que usa períodos antiguos; no equivale a los tres años de acumulación. Deben contrastarse con el documento institucional pendiente.
-
-### Relación con lo solicitado por el profesor
-
-| Solicitud | Situación |
-|---|---|
-| Acta o documento de respaldo de TH. | Pendiente de entrega y validación por TH. No se fabrica un acta. |
-| Tabla de reglas de negocio para la tesis. | Incluida arriba, con su fuente y estado. |
-| Parámetros en base de datos. | Se conserva `vacaciones.parametros` del SQL 08 y se incorpora la opción del primer año en sus valores. Los parámetros nuevos se publican por versión. |
-| Regularizar fechas pasadas con motivo e historial. | Implementado; los registros omitidos siguen a cargo de TH. |
-| Autoaprobación identificada. | La respuesta de TH exige intervención de Financiero para su propio personal. Por esa razón se mantiene la prohibición de autoaprobación y se registra `autoaprobacion: false` en las decisiones. |
-| Apertura histórica antes de generar períodos. | Se conserva la revisión/certificación de apertura y el inicio documentado para empleados sin historia previa. |
-
-La equivalencia de horas todavía utiliza 480 minutos en la contabilidad. Hacerla variable exige definir cómo se convierten los minutos y reintegros ya existentes; no se presenta como una parametrización completa de todas las reglas. Tampoco se afirma que la integración con Core o el circuito electrónico de firmas estén terminados.
-
-### Archivos cambiados y motivo
-
-Las rutas de la siguiente tabla parten de la raíz del proyecto.
-
-| Archivos | Cambio |
-|---|---|
-| `app/modules/vacaciones/parametros/schema.py` | Añade la opción provisional del primer año y su explicación en Swagger. |
-| `app/modules/vacaciones/saldos/service.py` y `schema.py` | Centraliza el derecho por aniversario y muestra la habilitación en resumen/previsión. |
-| `app/modules/vacaciones/reservas/service.py` | Comprueba antigüedad al reservar y al descontar una solicitud. |
-| `app/modules/vacaciones/solicitudes/schema.py`, `service.py` y `router.py` | Exige petición y revisión para cancelar; registra el evento y documenta el primer año. |
-| `app/modules/vacaciones/permisos/service.py` y `router.py` | Aplica el control de antigüedad a los permisos vacacionales y documenta/audita la cancelación. |
-| `app/modules/vacaciones/ajustes/schema.py`, `repository.py`, `service.py` y `router.py` | Añade verificación de fechas, edición por el trabajador, control de reutilización y respaldo de reversos. Reutiliza reintegros y reservas. |
-| `app/modules/vacaciones/aprobaciones/repository.py` | Separa las decisiones de aprobación de los nuevos eventos administrativos al consultar decisiones de una solicitud. |
-| `app/modules/vacaciones/empleados/schema.py`, `repository.py`, `service.py` y `router.py` | Archivos nuevos para consultar el estado laboral sin duplicar la tabla de Core. No requieren modelo ORM propio. |
-| `app/main.py` | Registra el router de consulta de empleados. |
-| `sql/09_revision_fechas_y_cancelacion.sql` | Script nuevo: amplía dos restricciones de `aprobaciones` y añade un índice de uso único de revisiones. No crea tablas ni columnas. |
-| `tests/test_reglas_confirmadas_th.py` | Pruebas nuevas del primer año, aniversarios, edición histórica, revisión obsoleta, reversión de fallos, responsables, cancelación y estado laboral. |
-| `tests/test_ajustes.py`, `test_calculos_periodos.py`, `test_generacion_periodos.py`, `test_historicos.py`, `test_operaciones_th.py`, `test_permisos_horas.py`, `test_reservas_aprobacion.py` | Actualiza los cuerpos de cancelación y los escenarios afectados por el bloqueo del primer año; conserva las comprobaciones de saldos e historial. |
-| `tests/test_postgresql_reservas.py` | Incluye SQL 09, su repetición y los nuevos recorridos contra restricciones de PostgreSQL. |
-| `README.md` | Reúne instalación, SQL, rutas, reglas, decisiones provisionales, ejemplos y explicación de los cambios. |
-| `docs/CAMBIOS_TH.md`, `docs/REGLAS_NEGOCIO.md` y `CAMBIOS_PERIODOS.md` | Se consolidan en este README y se retiran para no mantener guías antiguas con instrucciones diferentes. No se crean nuevos `.md`. |
-
-### Qué falta para la integración
-
-Los IDs enviados en las peticiones siguen siendo datos declarados para trabajar sin Core. El servicio comprueba propietario y asignaciones locales, pero no autentica al usuario. Al integrar, Core deberá proporcionar la identidad real del trabajador o responsable y validar los permisos; la interfaz no debe poder elegir libremente la identidad que ejecuta una operación.
-
-El campo laboral se consume tal como existe en las dependencias locales: `core.empleados.estado`. Su nombre y exposición deben contrastarse con el Core definitivo del otro equipo. No se modifica su tabla ni se crean cuentas propias.
-
-Quedan pendientes el documento/Excel real de TH, su posible importación, el respaldo formal de los valores heredados y el tratamiento institucional de cambios que alteren cantidades históricas y afecten trámites posteriores. La edición de fechas certificadas no intenta resolver por sí sola esas diferencias de saldo.
-
-### Verificación de esta entrega
-
-- **174 pruebas generales correctas**, incluidas 17 nuevas del comportamiento confirmado/provisional.
-- **10 pruebas adicionales correctas con PGlite**, usando el SQL de PostgreSQL: migraciones repetibles, restricciones, reintegros, revisión de fechas por el trabajador y cancelación auditada.
-- **10 pruebas de concurrencia real omitidas**: necesitan un servidor PostgreSQL dedicado; PGlite no sustituye esa comprobación.
-- Entorno de verificación: Python 3.12 y dependencias instaladas desde los requisitos del proyecto. El entorno del usuario continúa siendo Python 3.13; no se ejecutaron estas pruebas en su equipo.
-- La ejecución produjo un aviso de deprecación de Starlette sobre su cliente HTTP de pruebas; no hubo fallos en las pruebas completadas.
-- Se comprobó que el SQL 09 conserve las nueve tablas de vacaciones existentes, sin añadir tablas ni columnas. Las pruebas usaron bases temporales, sin leer el `.env` del usuario ni modificar su base real.
-
-### Cómo incorporar esta entrega
-
-1. Guarda tus cambios locales y sincroniza tu copia de trabajo antes de integrar. Si hay conflictos, revisa los archivos; no aceptes todos los cambios de un lado automáticamente.
-2. Copia el código y README actualizados sobre tu proyecto y retira los tres documentos consolidados indicados en la tabla. Conserva tu `.env`, entorno virtual y repositorio Git local.
-3. Si tu base llega al SQL 08, aplica **solo `sql/09_revision_fechas_y_cancelacion.sql`**. Si falta el 08, aplícalo primero. El nuevo script no crea tablas ni columnas.
-4. Arranca la API desde la raíz y abre `/docs`. Actualiza los cuerpos de las llamadas de cancelación y reverso del cliente.
-5. Revisa `GET /parametros`: la opción del primer año debe aparecer en `false`. Verifica con tus datos de prueba la primera acreditación y los participantes de cada operación.
-
-Las migraciones no se han ejecutado sobre la base real del usuario. El paquete excluye credenciales locales, cachés, entornos virtuales y metadatos `.git`.
