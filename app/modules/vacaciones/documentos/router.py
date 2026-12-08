@@ -1,12 +1,15 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, UploadFile
+from starlette.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import obtener_sesion
 from app.core.identidad import obtener_actor
 from app.modules.vacaciones.solicitudes.v2.archivos import LectorPDF, obtener_lector_pdf
 
+from .schema import PDFPreparado
+from .transferencia import cargar, descargar
 from .firmas import VerificadorFirmas, obtener_verificador
 from . import repository
 from .schema import ArchivoTH, AcuseArchivo, CancelacionFecha, CancelacionRegistrada
@@ -71,3 +74,18 @@ async def cancelar_goce(id_documento: Identificador, datos: CancelacionFecha, se
 async def consultar_cancelaciones(id_documento: Identificador, sesion: Sesion, actor: Actor) -> list[CancelacionRegistrada]:
     await leer_documento(sesion, id_documento, actor)
     return await repository.cancelaciones(sesion, id_documento)
+
+
+@router.post("/{id_documento}/versiones/{id_version}/pdf", summary="Preparar el PDF de corrección o intervención")
+async def cargar_pdf(id_documento: Identificador, id_version: Identificador, archivo: UploadFile,
+                     sesion: Sesion, actor: Actor, lector: Lector) -> PDFPreparado:
+    return await cargar(sesion, lector, id_documento, id_version, actor, archivo.file)
+
+
+@router.get("/{id_documento}/versiones/{id_version}/pdf", summary="Descargar el PDF de una versión",
+            response_class=StreamingResponse, responses={200: {"content": {"application/pdf": {
+                "schema": {"type": "string", "format": "binary"}}}}})
+async def descargar_pdf(id_documento: Identificador, id_version: Identificador, sesion: Sesion,
+                        actor: Actor, lector: Lector,
+                        id_archivo: Annotated[int | None, Query(gt=0, le=9223372036854775807)] = None):
+    return await descargar(sesion, lector, id_documento, id_version, actor, id_archivo)

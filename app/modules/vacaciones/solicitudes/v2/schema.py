@@ -5,6 +5,8 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer, model_validator
 
+from app.modules.vacaciones.documentos.campos import CamposVacaciones
+
 
 TipoTramo = Literal["VACACIONES", "ANTICIPADAS"]
 Id = Annotated[int, Field(gt=0, le=9223372036854775807, strict=True)]
@@ -19,7 +21,23 @@ class DesgloseTramo(BaseModel):
     fraccion_fin: Decimal = Field(default=Decimal(1), gt=0, le=1)
 
 
+class FuenteFormulario(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id_saldo: Id | None = None
+    id_credito: Id | None = None
+    dias: Decimal = Field(gt=0, le=15)
+    utilizados: Decimal = Field(ge=0)
+    disponibles: Decimal = Field(ge=0)
+
+    @model_validator(mode="after")
+    def identificar_fuente(self) -> Self:
+        if (self.id_saldo is None) == (self.id_credito is None):
+            raise ValueError("Cada fuente debe identificar un período o un crédito compensatorio.")
+        return self
+
+
 class FormularioInicial(DesgloseTramo):
+    fuentes_previstas: list[FuenteFormulario] = Field(min_length=1, description="Fuentes del Word en orden de consumo. Copie el desglose de presentacion.json.")
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$", description="SHA-256 hexadecimal del PDF preparado.")
 
 
@@ -31,12 +49,17 @@ class SolicitudEditar(BaseModel):
     permite_anticipo: bool = False
     justificacion_plazo: str | None = Field(default=None, min_length=1)
     cupo_redondeado_th: Decimal | None = Field(default=None, ge=0, le=15)
-    documentos: dict[TipoTramo, FormularioInicial] = Field(min_length=1)
+    documentos: dict[TipoTramo, FormularioInicial] | None = Field(default=None, min_length=1)
+    formulario: CamposVacaciones | None = None
 
     @model_validator(mode="after")
     def validar_fechas(self) -> Self:
         if self.fecha_inicio > self.fecha_fin:
             raise ValueError("La fecha de fin debe ser igual o posterior a la de inicio.")
+        if (self.documentos is None) == (self.formulario is None):
+            raise ValueError("Envíe documentos por huella o los campos de formulario.")
+        if self.formulario and self.formulario.fecha_reincorporacion <= self.fecha_fin:
+            raise ValueError("La reincorporación debe ser posterior al fin de las vacaciones.")
         return self
 
 
@@ -47,7 +70,15 @@ class SolicitudCrear(SolicitudEditar):
             "id_empleado": 1, "fecha_inicio": "2027-03-01", "fecha_fin": "2027-03-02",
             "motivo": "Vacaciones", "permite_anticipo": False,
             "documentos": {"VACACIONES": {"inicio": "2027-03-01", "fin": "2027-03-02",
-                                         "dias": 2, "sha256": "a" * 64}},
+                                         "dias": 2, "sha256": "a" * 64, "fuentes_previstas": [
+                                             {"id_saldo": 1, "dias": "2", "utilizados": "5", "disponibles": "8"}
+                                         ]}},
+        }, {
+            "id_empleado": 1, "fecha_inicio": "2027-03-01", "fecha_fin": "2027-03-02",
+            "motivo": "Vacaciones", "formulario": {
+                "nombres_completos": "Ana Prueba", "cedula": "0100000001",
+                "fecha_reincorporacion": "2027-03-03", "informe_entregado": True, "reemplazo": "Luis Prueba",
+            },
         }]},
     )
     id_empleado: Id

@@ -6,6 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.vacaciones.solicitudes.v2.repository import FUENTES_DOCUMENTALES
 from .schema import Feriado
 
 
@@ -56,7 +57,7 @@ async def prever(sesion: AsyncSession, empleado: int, inicio: date, fin: date,
                  permite: bool, cupo: Decimal | None):
     # Una instantánea para calendario, saldo y reparto. Generar las fechas
     # únicamente para rangos que podrían formar una solicitud válida.
-    consulta = text("""
+    consulta = text(f"""
         WITH calendario AS (
             SELECT * FROM vacaciones_v3.calendario_goce(:inicio,:fin)
         ), saldo AS (
@@ -71,8 +72,21 @@ async def prever(sesion: AsyncSession, empleado: int, inicio: date, fin: date,
         ), cobertura AS (
             SELECT n.*, CASE WHEN :permite THEN least(dias_computados-dias_normales,cupo_disponible)
                              ELSE 0 END AS dias_anticipados FROM normal n
+        ), fuentes_ordenadas AS (
+            SELECT f.*, coalesce(sum(disponible) OVER (
+                PARTITION BY (prioridad=4) ORDER BY prioridad,fecha_origen,saldo,credito
+                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS previos
+            FROM ({FUENTES_DOCUMENTALES.format(instante="statement_timestamp()")}) f
+            WHERE disponible>0
         )
-        SELECT c.*, dias_computados-dias_normales-dias_anticipados AS dias_sin_cobertura, t.*
+        SELECT c.*, dias_computados-dias_normales-dias_anticipados AS dias_sin_cobertura, t.*,
+               (SELECT jsonb_agg(jsonb_build_object(
+                    'id_saldo',saldo,'id_credito',credito,'dias',tomados::text,
+                    'utilizados',utilizados::text,'disponibles',(disponible-tomados)::text)
+                    ORDER BY prioridad,fecha_origen,saldo,credito)
+                FROM fuentes_ordenadas
+                CROSS JOIN LATERAL (SELECT least(disponible,t.dias-previos) AS tomados) a
+                WHERE (prioridad=4)=(t.tipo='ANTICIPADAS') AND tomados>0) AS fuentes_previstas
         FROM cobertura c LEFT JOIN LATERAL vacaciones_v3.tramos_goce(
             :inicio,:fin, CASE WHEN dias_computados BETWEEN 1 AND 15
                 AND dias_computados=dias_normales+dias_anticipados THEN ARRAY(

@@ -6,8 +6,10 @@ from app.core.config import Configuracion, obtener_configuracion
 from app.core.database import crear_conexion, crear_sesiones
 from app.modules.vacaciones.calendario.router import router as calendario_router
 from app.modules.vacaciones.consultas.router import router as consultas_router
+from app.modules.vacaciones.documentos.borradores import router as borradores_router
 from app.modules.vacaciones.documentos.router import router as documentos_router
 from app.modules.vacaciones.documentos.firmas import VerificadorFirmas
+from app.modules.vacaciones.documentos.verificacion_pdf import VerificadorPDF
 from app.modules.diagnostico.router import router as diagnostico_router
 from app.modules.vacaciones.pendientes import router as pendientes_router
 from app.modules.vacaciones.permisos.v2.router import router as permisos_consolidados
@@ -60,7 +62,7 @@ def crear_app(configuracion: Configuracion | None = None, *, verificador_firmas:
         lifespan=produccion_app,
     )
 
-    aplicacion.state.verificador_firmas = verificador_firmas
+    aplicacion.state.verificador_firmas = VerificadorPDF() if verificador_firmas is None else verificador_firmas
 
     prefijo = "/api/v2/vacaciones"
     aplicacion.include_router(diagnostico_router, prefix=prefijo)
@@ -74,6 +76,8 @@ def crear_app(configuracion: Configuracion | None = None, *, verificador_firmas:
     aplicacion.include_router(permisos_consolidados, prefix=prefijo)
     aplicacion.include_router(solicitudes_consolidadas, prefix=prefijo)
     aplicacion.include_router(pendientes_router, prefix=prefijo)
+
+    aplicacion.include_router(borradores_router, prefix=prefijo)
 
     return aplicacion
 

@@ -7,7 +7,7 @@ from .schema import Permiso, PermisoRegistro, CierreCrear
 
 
 async def crear(sesion: AsyncSession, datos: PermisoRegistro, sustituye: int | None = None):
-    parametros = datos.model_dump(exclude={"sha256_formulario"})
+    parametros = datos.model_dump(exclude={"sha256_formulario", "formulario"})
     parametros.update(inicio=datos.desde.date(), fin=(datos.hasta - timedelta(seconds=1)).date())
     parametros["sustituye"] = sustituye
     permiso = await sesion.scalar(text("""

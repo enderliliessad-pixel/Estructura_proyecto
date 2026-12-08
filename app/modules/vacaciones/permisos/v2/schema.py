@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.modules.vacaciones.documentos.campos import CamposPermiso
 from app.modules.vacaciones.documentos.schema import Huella
 from app.modules.vacaciones.solicitudes.v2.schema import Id
 
@@ -22,7 +23,8 @@ class PermisoEditar(Entrada):
     desde: datetime
     hasta: datetime
     motivo: str = Field(min_length=1)
-    sha256_formulario: Huella
+    sha256_formulario: Huella | None = None
+    formulario: CamposPermiso | None = None
 
     @field_validator("desde", "hasta")
     @classmethod
@@ -43,6 +45,8 @@ class PermisoEditar(Entrada):
             raise ValueError("El permiso solo puede registrarse de lunes a viernes.")
         if self.desde.time() < time(8) or self.hasta.time() > time(16):
             raise ValueError("El permiso debe estar dentro del horario de 08:00 a 16:00 de Quito.")
+        if (self.sha256_formulario is None) == (self.formulario is None):
+            raise ValueError("Envíe sha256_formulario o los campos de formulario.")
         return self
 
 

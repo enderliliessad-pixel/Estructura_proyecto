@@ -141,3 +141,9 @@ class CancelacionRegistrada(CancelacionFecha):
     registra_th: int
     fecha: datetime
     devoluciones: list[Devolucion]
+
+
+class PDFPreparado(BaseModel):
+    id_documento: int
+    id_version: int
+    sha256: Huella

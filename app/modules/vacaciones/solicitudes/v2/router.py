@@ -17,7 +17,7 @@ router = APIRouter(prefix="/solicitudes", tags=["Solicitudes consolidadas"])
 
 @router.post(
     "", status_code=201, summary="Crear petición y reservar vacaciones por tramo",
-    description="Adjunta por referencia el PDF privado de cada tramo. PostgreSQL calcula las fechas, "
+    description="Presenta los PDF privados preparados a partir del borrador Word. PostgreSQL calcula las fechas, "
                 "los días y las reservas. La primera versión se registra al confirmar la petición.",
     responses={
         401: {"description": "Falta identidad del actor."},

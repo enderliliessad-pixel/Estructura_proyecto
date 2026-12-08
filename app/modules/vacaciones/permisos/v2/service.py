@@ -30,6 +30,8 @@ async def crear(sesion: AsyncSession, datos: PermisoCrear, actor: int, lector: L
 
 async def registrar_en_transaccion(sesion: AsyncSession, datos: PermisoRegistro, actor: int,
                                   lector: LectorPDF, sustituye: int | None = None) -> Permiso:
+    if datos.formulario is not None:
+        raise HTTPException(422, "Use POST /permisos/borrador para preparar Word. Presente el permiso con sha256_formulario del PDF.")
     if not await existe_empleado(sesion, datos.id_empleado):
         raise HTTPException(404, "Empleado inexistente.")
     if datos.id_empleado != actor:

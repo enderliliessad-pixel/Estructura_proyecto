@@ -28,12 +28,7 @@ class FirmaInvalida(Exception):
 
 class VerificadorFirmas(Protocol):
     async def verificar(self, evidencia: EvidenciaFirma, lector: LectorPDF) -> str:
-        """Confirma actor, cadena entrada/salida y evidencia del paso; devuelve constancia institucional.
-
-        Para ELECTRONICA se comprueba la firma sobre los bytes y su vínculo con la entrada.
-        Para AUTOGRAFA_ESCANEADA se contrasta el respaldo con la constancia institucional.
-        Eleva FirmaInvalida por evidencia inválida u OSError por indisponibilidad.
-        """
+        """Evalúa la evidencia según el medio y devuelve la constancia del paso."""
         ...
 
 

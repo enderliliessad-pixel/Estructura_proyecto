@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
-from app.modules.vacaciones.solicitudes.v2.schema import DesgloseTramo, TipoTramo
+from app.modules.vacaciones.solicitudes.v2.schema import DesgloseTramo, FuenteFormulario, TipoTramo
 
 
 class Feriado(BaseModel):
@@ -23,6 +23,7 @@ class CalculoDias(BaseModel):
 
 class TramoPrevisto(DesgloseTramo):
     tipo: TipoTramo
+    fuentes_previstas: list[FuenteFormulario]
 
 
 class Prevision(CalculoDias):

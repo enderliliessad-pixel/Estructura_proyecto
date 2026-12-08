@@ -83,9 +83,9 @@ async def intervenir(sesion: AsyncSession, documento: int, version: int, actor: 
             try:
                 constancia = await verificador.verificar(evidencia, lector)
             except FirmaInvalida as error:
-                raise HTTPException(422, "No se pudo acreditar la firma de este actor para este paso.") from error
+                raise HTTPException(422, "No se pudo validar el PDF presentado con el medio de firma elegido.") from error
             except OSError as error:
-                raise HTTPException(503, "El verificador institucional no está disponible.") from error
+                raise HTTPException(503, "El verificador no está disponible. Revise la configuración de confianza y el almacén de PDF.") from error
             if not isinstance(constancia, str) or not constancia.strip():
                 raise HTTPException(503, "El verificador no devolvió una constancia.")
             salida = await registrar_archivo(sesion, pdf_salida)

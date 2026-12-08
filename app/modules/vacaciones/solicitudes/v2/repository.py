@@ -9,6 +9,15 @@ from .archivos import PDFVerificado
 from .schema import SolicitudCrear
 
 
+# El instante procede de la sentencia de previsión o del alta confirmada por el trigger.
+FUENTES_DOCUMENTALES = """
+    SELECT f.*, b.acreditacion,b.dias_asignados, coalesce(b.dias_utilizados,m.usados,0) AS utilizados
+    FROM vacaciones_v3.fuentes(:empleado,{instante},:cupo) f
+    LEFT JOIN vacaciones_v3.balance({instante}) b ON b.id_saldo=f.saldo
+    LEFT JOIN vacaciones_v3.movimiento_al_corte({instante}) m ON m.credito=f.credito
+"""
+
+
 async def es_th(sesion: AsyncSession, empleado: int, actor: int) -> bool:
     return await sesion.scalar(text("""
         SELECT EXISTS (SELECT FROM vacaciones_v3.responsables
@@ -25,7 +34,7 @@ async def validar_cruce_ausencias(
 
 
 async def insertar_peticion(sesion: AsyncSession, datos: SolicitudCrear, actor: int):
-    parametros = datos.model_dump(exclude={"documentos"})
+    parametros = datos.model_dump(exclude={"documentos", "formulario"})
     parametros["redondeado_por"] = actor if datos.cupo_redondeado_th is not None else None
     resultado = await sesion.execute(text("""
         INSERT INTO vacaciones_v3.solicitudes
@@ -71,12 +80,23 @@ async def registrar_version(sesion: AsyncSession, documento: int, pdf: PDFVerifi
     return resultado.mappings().one()
 
 
-async def consultar_reservas(sesion: AsyncSession, documento: int):
-    return (await sesion.execute(text("""
-        SELECT saldo AS id_saldo, credito AS id_credito, sum(dias) AS dias
-        FROM vacaciones_v3.reservas_por_periodo WHERE documento=:documento
-        GROUP BY saldo, credito ORDER BY min(id)
-    """), {"documento": documento})).mappings().all()
+async def consultar_reservas(sesion: AsyncSession, documento: int, solicitud):
+    consulta = text(f"""
+        WITH reservas AS (
+            SELECT saldo, credito, sum(dias) AS dias, min(id) AS primera
+            FROM vacaciones_v3.reservas_por_periodo WHERE documento=:documento
+            GROUP BY saldo, credito
+        )
+        SELECT r.saldo AS id_saldo, r.credito AS id_credito, r.dias,
+               f.utilizados, f.disponible AS disponibles
+        FROM reservas r JOIN ({FUENTES_DOCUMENTALES.format(instante=":instante")}) f
+          ON f.saldo=r.saldo OR f.credito=r.credito
+        ORDER BY r.primera
+    """)
+    return (await sesion.execute(consulta, {
+        "documento": documento, "empleado": solicitud["id_empleado"],
+        "instante": solicitud["presentada_en"], "cupo": solicitud["cupo_redondeado_th"],
+    })).mappings().all()
 
 
 # La resolución puede preceder al efecto cuando el anticipo espera al tramo normal.

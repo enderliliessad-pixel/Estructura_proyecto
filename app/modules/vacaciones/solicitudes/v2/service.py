@@ -11,7 +11,7 @@ from app.modules.vacaciones.solicitudes.v2.repository import existe_empleado
 
 from . import repository
 from .archivos import LectorPDF, verificar_pdf
-from .schema import DesgloseTramo, SolicitudCrear, SolicitudCreada, TramoCreado
+from .schema import DesgloseTramo, FuenteFormulario, SolicitudCrear, SolicitudCreada, TramoCreado
 from .schema import EstadoTramo, MovimientoFuente, ResultadoSolicitud, ResultadoTramo
 
 
@@ -40,6 +40,8 @@ async def crear_solicitud(
 async def registrar_en_transaccion(
     sesion: AsyncSession, datos: SolicitudCrear, actor: int, lector: LectorPDF
 ) -> SolicitudCreada:
+    if datos.formulario is not None:
+        raise HTTPException(422, "Use POST /solicitudes/borrador para preparar Word. Presente la solicitud con documentos PDF.")
     if not await existe_empleado(sesion, datos.id_empleado):
         raise HTTPException(404, "El empleado no existe en Core.")
     if actor != datos.id_empleado or datos.cupo_redondeado_th is not None:
@@ -51,7 +53,7 @@ async def registrar_en_transaccion(
     )
     # Leer antes del INSERT evita retener el bloqueo del saldo durante el acceso al almacén.
     archivos = {}
-    for tipo, formulario in datos.documentos.items():
+    for tipo, formulario in (datos.documentos or {}).items():
         archivos[tipo] = await run_in_threadpool(
             verificar_pdf, lector, datos.id_empleado, formulario.sha256
         )
@@ -63,7 +65,7 @@ async def registrar_en_transaccion(
         tramo["tipo"]: DesgloseTramo(**{campo: tramo[campo] for campo in DesgloseTramo.model_fields})
         for tramo in tramos
     }
-    declarados = {tipo: pdf.model_dump(exclude={"sha256"}) for tipo, pdf in datos.documentos.items()}
+    declarados = {tipo: pdf.model_dump(include=set(DesgloseTramo.model_fields)) for tipo, pdf in datos.documentos.items()}
     if declarados != {tipo: desglose.model_dump() for tipo, desglose in desgloses.items()}:
         raise HTTPException(409, {
             "mensaje": "Los formularios deben coincidir con los tramos calculados.",
@@ -73,12 +75,17 @@ async def registrar_en_transaccion(
     documentos = []
     for tramo in tramos:
         tipo = tramo["tipo"]
-        formulario = datos.documentos[tipo]
+        reservas = await repository.consultar_reservas(sesion, tramo["id_documento"], solicitud)
+        definitivas = [FuenteFormulario.model_validate(r) for r in reservas]
+        if datos.documentos[tipo].fuentes_previstas != definitivas:
+            raise HTTPException(409, {
+                "mensaje": "Cambió la distribución del saldo del formulario. Prepare un nuevo borrador y exporte su PDF.",
+                "tipo": tipo,
+            })
         version = await repository.registrar_version(
             sesion, tramo["id_documento"], archivos[tipo], actor
         )
-        reservas = await repository.consultar_reservas(sesion, tramo["id_documento"])
-        documentos.append(TramoCreado(**tramo, **version, sha256=formulario.sha256, reservas=reservas))
+        documentos.append(TramoCreado(**tramo, **version, sha256=archivos[tipo].huella.hex(), reservas=reservas))
     return SolicitudCreada(**solicitud, documentos=documentos)
 
 
