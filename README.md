@@ -2,6 +2,123 @@
 
 Backend desarrollado con FastAPI, SQLAlchemy y PostgreSQL para gestionar solicitudes de vacaciones, saldos por período, reservas, aprobaciones, permisos por horas, ajustes y apertura de datos históricos.
 
+## Documentos · Borrador Word y presentación manual del PDF
+
+El Word completado es un borrador descargable. El trabajador lo revisa, lo exporta manualmente a PDF y sube ese PDF para presentar el trámite. Se conserva el PDF en el historial y el Word queda en la copia descargada por el usuario. Esta adaptación utiliza python-docx y la biblioteca estándar de Python. La instalación de la base sigue hasta SQL 16 del Bloque 3 documental.
+
+| Operación | Resultado |
+| --- | --- |
+| POST /api/v2/vacaciones/solicitudes/borrador | ZIP con uno o dos DOCX originales completados y presentacion.json con el desglose previsto. Solo consulta datos. |
+| POST /api/v2/vacaciones/permisos/borrador | ZIP con TTHH.002 completado y presentacion.json. Solo consulta datos. |
+| POST /api/v2/vacaciones/documentos/empleados/{id_empleado}/pdf | Carga multipart del campo archivo para el titular o su TH. Devuelve sha256 del PDF privado. |
+| POST /api/v2/vacaciones/solicitudes | Presentación definitiva de vacaciones con documentos y sus huellas PDF. Crea la solicitud y reserva saldo. |
+| POST /api/v2/vacaciones/permisos | Presentación definitiva del permiso con sha256_formulario. Crea el permiso y su primera versión. |
+
+**Presentar un borrador de alta desde Windows**
+
+Con la API ejecutándose en 127.0.0.1:8000 y el actor de prueba configurado en Uvicorn, abre otra terminal en esta carpeta y ejecuta `python presentar_borrador.py` con el entorno virtual activo. Selecciona el ZIP descargado y el PDF revisado de cada tramo. Comprueba empleado, fechas y archivos antes de confirmar. La herramienta carga los PDF, copia las huellas devueltas y presenta el trámite. Conserva el ZIP original. En caso de cambio de saldo (409), revisa el detalle y genera un nuevo borrador. Para corregir un documento cuya versión vigente esté observada, ejecuta `python presentar_borrador.py --corregir ID_DOCUMENTO` como titular o TH asignado. Selecciona el PDF corregido y confirma. El cliente obtiene el ID de versión, carga el PDF y registra la nueva versión con la huella devuelta. El comando sin argumentos sigue presentando altas.
+
+**Editar una solicitud o un permiso pendiente**
+
+Genera el ZIP desde el borrador de solicitudes o permisos indicando en `sustituye` el ID del trámite pendiente. Revisa cada Word y exporta su PDF. Desde la carpeta del proyecto ejecuta `python presentar_borrador.py --editar ID_TRAMITE` con el mismo ID. El ZIP de edición contiene los datos nuevos y omite el ID de destino. Por eso la ventana muestra el titular, el ID y las fechas originales para que los compruebes antes de confirmar. Selecciona el PDF correspondiente a cada tramo. El cliente carga los PDF, incorpora sus huellas y envía la sustitución por el PUT existente. Al terminar muestra el ID del nuevo trámite. Una observación durante la revisión se atiende con `--corregir ID_DOCUMENTO`.
+
+**Adjuntar un justificativo a un permiso existente**
+
+El permiso médico se presenta con el PDF del formulario TTHH.002. Más adelante, cuando se disponga del certificado, ejecutar `python presentar_borrador.py --justificativo ID_PERMISO`. Usar el ID del permiso devuelto por la API, seleccionar el certificado PDF y confirmar. El cliente consulta el titular, carga el PDF en su carpeta y vincula su huella al permiso. La respuesta confirma la recepción del respaldo. Su evaluación corresponde a TH.
+
+**Prueba en Swagger**
+
+1. Configurar el actor de ensayo, sus responsables, las rutas y los períodos de saldo como en las operaciones existentes. El directorio privado de PDF se configura en DIRECTORIO_PDF_VACACIONES.
+2. Ejecutar POST /api/v2/vacaciones/solicitudes/borrador con el siguiente cuerpo, sustituyendo los datos por los del ensayo.
+
+```json
+{
+  "id_empleado": 1,
+  "fecha_inicio": "2027-03-01",
+  "fecha_fin": "2027-03-02",
+  "motivo": "Vacaciones",
+  "permite_anticipo": true,
+  "formulario": {
+    "nombres_completos": "Ana Prueba",
+    "cedula": "0100000001",
+    "fecha_reincorporacion": "2027-03-03",
+    "informe_entregado": true,
+    "reemplazo": "Luis Prueba"
+  }
+}
+```
+
+3. Descargar y extraer el ZIP. Revisar los DOCX y exportar cada uno a PDF utilizando la herramienta de edición de documentos disponible para el trabajador. Para una solicitud mixta se exporta cada tramo por separado.
+4. Subir cada PDF usando POST /api/v2/vacaciones/documentos/empleados/1/pdf. En presentacion.json, reemplazar los 64 ceros del campo sha256 de cada tramo por la huella devuelta al subir su PDF.
+5. Copiar el contenido completo de presentacion.json al cuerpo de POST /api/v2/vacaciones/solicitudes. La respuesta 201 confirma la reserva y entrega los IDs de documento y versión. Si el desglose ha cambiado desde que se preparó el Word, la API devuelve 409 con los tramos recalculados y revierte el alta. Preparar entonces el borrador actualizado y sus PDF.
+   Cada tramo de vacaciones incluye `fuentes_previstas` en el orden de consumo. Copia esa lista tal como la devuelve el borrador. Identifica cada período o crédito, los días que aporta y las cifras de utilización y disponibilidad utilizadas para completar el Word. La previsión existente también devuelve la lista por tramo.
+   Tanto el POST como el PUT comparan esos datos con la reserva calculada por PostgreSQL dentro de la transacción. Si cambia una fuente o una cantidad, recibirás 409. Vuelve a descargar el Word, revísalo, exporta el PDF y usa el nuevo JSON. En una edición rechazada sigue vigente el trámite anterior. Para presentar un borrador de vacaciones generado con una versión anterior, vuelve a prepararlo. Un JSON que omite las fuentes recibe 422.
+
+6. Descargar el PDF desde GET /api/v2/vacaciones/documentos/{id_documento}/versiones/{id_version}/pdf para comprobar el archivo registrado.
+
+El POST de borrador de permiso recibe el mismo horario, motivo, modalidad y variante del alta, junto al campo formulario con nombres_completos y cedula. Puede incluir observacion, calamidad_domestica y recuperacion según el formulario. Su ZIP contiene presentacion.json con sha256_formulario que debe reemplazarse por la huella del PDF subido.
+
+Los borradores no crean solicitudes, archivos en la base, reservas, versiones ni correos. La carga privada tampoco inicia una revisión. Los destinatarios reciben el PDF cuando la presentación definitiva registra la primera versión, mediante el mecanismo del Bloque 3.
+
+**Edición pendiente.** Para preparar el borrador de una edición, enviar sustituye con el ID del trámite vigente a la operación de borrador correspondiente. Se verifica que siga pendiente y sin intervenciones. La previsión de vacaciones considera disponible la reserva de ese trámite para calcular su sustitución, sin modificarla. El ZIP contiene el cuerpo para el PUT existente. Al editar un permiso, indica la modalidad registrada. Puedes omitir la variante para reutilizar la original. Si envías una modalidad o variante distinta, recibirás 409 antes de que se genere el Word. Después de exportar y subir los nuevos PDF, usar PUT /solicitudes/{id_solicitud} o PUT /permisos/{permiso}. La liberación de la reserva anterior y el nuevo registro se confirman juntos.
+
+**Correcciones observadas.** Se conserva el flujo de carga y nueva versión del Bloque 2 para el PDF corregido. La regeneración automática de un Word a partir de una solicitud presentada requiere los campos originales que el esquema actual no almacena. Para preparar un nuevo borrador se declaran nuevamente esos datos. La definición de la firma del solicitante continúa pendiente de TH.
+
+La fecha del borrador es la fecha de preparación en Quito. La fecha efectiva de presentación se registra al aceptar el PDF. Las verificaciones definitivas de plazo, jornada, cruces, configuración de responsables y saldo se realizan en el alta o edición correspondiente. La comprobación automática del PDF verifica cabecera, huella y desglose declarado. La revisión del contenido y su firma siguen el circuito documental.
+
+
+## Bloque documental 3 · Envío de documentos con Gmail personal
+
+El trabajador y los responsables del trámite conservan sus identidades y permisos. En este ensayo se usan dos buzones de destino: uno representa al titular y el otro a los responsables. Cada aviso guarda el ID de la persona que corresponde según la ruta del documento. Los buzones personales se configuran exclusivamente en el entorno de ensayo.
+
+| Evento | Destino de prueba | PDF adjunto |
+| --- | --- | --- |
+| Alta o corrección de versión | Responsable del primer paso | PDF base de esa versión |
+| Conformidad que deja otro paso pendiente | Responsable del siguiente paso | PDF de salida de la intervención |
+| Observación | Titular | PDF observado |
+| Resolución con efecto definitivo | Titular | Último PDF del tramo aprobado, rechazado o dejado sin efecto por el tramo normal |
+
+Una solicitud mixta conserva sus dos documentos. Se comprueba el SHA-256 del adjunto y se omiten las solicitudes de revisión o corrección que ya fueron atendidas o sustituidas. Las operaciones de retiro y edición mantienen su flujo propio.
+
+**Instalación de ensayo en Windows**
+
+1. Preparar PostgreSQL como se indica en el Bloque 2 y ejecutar después `sql/16_v3_correos_documentales.sql` en la base de prueba. La migración registra los avisos futuros en la misma transacción que el evento documental. Redis y Gmail pueden estar desconectados sin perder el aviso. No se importan trámites anteriores. Los avisos se acumulan desde la instalación, incluso con el worker apagado. Usar datos ficticios mientras las direcciones sean las de ensayo.
+2. Ejecutar `python -m pip install -r requirements.txt`. Tener Redis accesible desde el worker y beat, por ejemplo en WSL en `127.0.0.1:6379`. En el `.env` local copiar los cuatro valores de `.env.correo-prueba` (incluido en el ZIP y excluido de Git) y configurar `REDIS_URL`, `DIRECTORIO_PDF_VACACIONES` y `GMAIL_TOKEN`. Esta última es una ruta a un archivo privado fuera del repositorio, en una carpeta existente accesible al worker.
+3. En Google Cloud habilitar Gmail API, configurar el consentimiento OAuth y, en modo de pruebas externo, agregar la cuenta remitente como usuario de prueba. Crear un cliente OAuth de tipo escritorio y descargar el JSON fuera del proyecto. Desde la raíz ejecutar `python -m app.modules.vacaciones.correos.gmail "E:/ITQ/credenciales/cliente-google.json"`. Seleccionar en el navegador la cuenta indicada en `CORREO_REMITENTE`. Se solicita el alcance `gmail.send`. Las cuentas destinatarias solo necesitan recibir los correos. Si Google revoca o vence el acceso, repetir esta autorización local.
+4. El usuario técnico del worker necesita leer las tablas documentales consultadas y ejecutar `SELECT, UPDATE` en `vacaciones_v3.correos_documentales`. Por ejemplo, con el nombre real del rol: `GRANT SELECT, UPDATE ON vacaciones_v3.correos_documentales TO rol_backend;`. Los triggers escriben con los permisos de su propietario. El worker necesita acceso de lectura al mismo directorio privado de PDF que utiliza la API.
+5. Poner `CORREO_PRUEBAS_ACTIVO=true`. Con Uvicorn en ejecución, abrir otras dos terminales en el proyecto, activar el entorno virtual y arrancar un worker y una sola instancia de beat.
+
+```powershell
+python -m celery -A app.modules.vacaciones.correos.tareas:app worker --pool=solo -l INFO
+```
+
+```powershell
+python -m celery -A app.modules.vacaciones.correos.tareas:app beat -l INFO
+```
+
+**Comprobar la entrega.** Crear una solicitud ficticia en Swagger. Abrir el mensaje en el buzón del responsable y comparar el PDF recibido con la descarga de esa versión. Registrar una observación y revisar el buzón del titular. La columna `id_gmail` acredita la aceptación por la API de Gmail. La llegada a la bandeja se comprueba en el buzón destinatario.
+
+```sql
+SELECT id, documento, version, orden, evento, destinatario, archivo, intentos,
+       disponible_en, aceptado_en, id_gmail, omitido, ultimo_error
+FROM vacaciones_v3.correos_documentales ORDER BY id DESC;
+```
+
+Beat programa el procesamiento cada 15 segundos. Los fallos de lectura, integridad o envío se registran y se reintentan con espera creciente. Si Gmail acepta un correo y el proceso pierde la respuesta antes de guardar el ID, el reintento puede producir un duplicado. Una integración institucional posterior deberá sustituir la selección de buzones de ensayo por la dirección del empleado identificado en cada aviso y adaptar el transporte si el instituto usa otra API.
+
+## Bloque documental 2 · Transferencia privada de PDF
+
+Las dos operaciones comparten la ruta `/api/v2/vacaciones/documentos/{id_documento}/versiones/{id_version}/pdf`. Los IDs se obtienen del detalle del documento. Instalar las dependencias del paquete para habilitar la carga de archivos desde Swagger.
+
+| Método | Uso |
+| --- | --- |
+| GET | Descarga el último PDF registrado de esa versión (el inicial si aún no tiene intervenciones). El parámetro opcional `id_archivo` selecciona el PDF base o la salida de una intervención de esa misma versión. |
+| POST | Recibe el campo multipart `archivo`, guarda el PDF en el directorio privado del titular y devuelve `id_documento`, `id_version` y `sha256`. |
+
+El titular, el TH asignado y los responsables de la ruta del documento pueden descargarlo con los permisos de consulta existentes. La descarga comprueba la huella antes de devolver los bytes. El nombre enviado por el usuario no determina la ubicación del archivo.
+
+La carga prepara el archivo para una acción del flujo vigente. Ante una observación, el titular o su TH sube la corrección y usa la huella en el POST de versiones existente junto a `id_version_observada`. En un paso pendiente, el responsable de ese paso puede cargar el PDF resultante y usar su huella como `sha256_salida` al registrar la intervención. Esta última operación conserva su verificación de firma. La carga comprueba la cabecera PDF y calcula la huella. Un archivo preparado que todavía no fue vinculado permanece privado y no aparece entre las descargas de la versión. Los respaldos médicos conservan su operación específica.
+
 ## Bloque 3 · Provisión y apertura de saldos
 
 El TH asignado al trabajador realiza estas operaciones usando su identidad de sesión. La primera establece o completa los períodos desde el ingreso hasta la fecha actual en Quito. La segunda incorpora la situación certificada al comenzar el control. Ambas responden 200 con los IDs creados y conservados. Un reintento completo conserva los registros y sus respaldos.
@@ -186,10 +303,12 @@ Ejemplo de cuerpo para un empleado con 10 días normales y anticipo suficiente. 
   "documentos": {
     "VACACIONES": {
       "inicio": "2027-03-01", "fin": "2027-03-10", "dias": 10,
+      "fuentes_previstas": [{"id_saldo": 1, "dias": "10", "utilizados": "5", "disponibles": "0"}],
       "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     },
     "ANTICIPADAS": {
       "inicio": "2027-03-11", "fin": "2027-03-15", "dias": 5,
+      "fuentes_previstas": [{"id_saldo": 2, "dias": "5", "utilizados": "0", "disponibles": "2.5"}],
       "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
   }
@@ -218,7 +337,15 @@ El titular, los actores asignados al documento y su responsable de TH pueden lee
 
 Para observar el formulario, envía por ejemplo `{"orden":1,"decision":"OBSERVADA","medio":"CHECK","sha256_entrada":"<huella real>","observacion":"Corregir el rango indicado en el formulario."}`. Una observación conserva la reserva. Un rechazo requiere motivo y activa la resolución del DDL. La conformidad que exige firma requiere el medio correspondiente y la huella de salida. El jefe marca además `entrega_verificada: true` al dar conformidad a las vacaciones.
 
-**Identidad y firma.** El middleware institucional establece `request.state.id_empleado_autenticado`. La ruta registra al actor que realiza el paso. El servicio de firma institucional se conecta mediante `crear_app(verificador_firmas=...)`, implementando `VerificadorFirmas.verificar(evidencia, lector)` en `documentos/firmas.py`. El proveedor debe vincular el firmante con la identidad de Core, acreditar la decisión sobre ese paso y comprobar la relación entre el PDF recibido y el resultante conservando la cadena previa. Para firma autógrafa escaneada se contrasta la constancia institucional del respaldo físico. Devuelve una referencia auditable de la verificación. Un proveedor ausente devuelve 503 y una evidencia inválida devuelve 422. El verificador de ensayo se usa exclusivamente en los tests.
+**Bloque documental 4 · Firma del responsable del paso vigente**
+
+1. Desde la versión vigente, descarga el PDF de entrada. Para firma electrónica, el responsable lo firma localmente con su herramienta y conserva su .p12 y su contraseña. Para firma manuscrita, firma el papel y lo escanea a PDF.
+2. Carga el resultado con el POST existente de PDF de esa versión. Registra la decisión con el POST de intervenciones, indicando el orden, la huella del PDF vigente, la huella devuelta por la carga y el medio elegido. Si el jefe inmediato da conformidad a vacaciones, también confirma la entrega según la regla existente.
+3. Con `ELECTRONICA`, el verificador local exige una nueva firma PDF en una revisión incremental que conserve los bytes anteriores, la integridad y las restricciones de firmas previas. Comprueba la firma y la cadena de certificados con pyHanko. Las exportaciones que reescriben el PDF y las revisiones adicionales posteriores a la firma quedan fuera de este perfil. La constancia incluye la huella del certificado. En esta fase la identidad del certificado queda sin cotejar con Core. El actor de la sesión sigue teniendo que ser el responsable asignado.
+4. Con `AUTOGRAFA_ESCANEADA`, el responsable revisa el contenido y registra su decisión. La constancia indica recepción del PDF escaneado. La apreciación de la firma manuscrita pertenece al circuito documental. Si se imprime un PDF con firmas electrónicas previas, estas siguen siendo verificables en el archivo digital anterior, que se conserva en el historial.
+5. En el entorno virtual instala las dependencias de `requirements.txt`. Para firma electrónica, indica en el .env la ruta a un archivo PEM con los certificados públicos raíz aceptados, por ejemplo `FIRMAS_CA_PEM=E:/ITQ/confianza/raices.pem`. Si el emisor publica listas de revocación, configura también `FIRMAS_CRL_PEM` con las CRL vigentes en formato PEM. El verificador opera localmente, aplica la política de revocación hard-fail de pyHanko y requiere una cadena que pueda construir con la evidencia disponible. La confianza se configura con fuentes institucionales. Reinicia la API al instalar las dependencias.
+6. Una evidencia inválida devuelve 422 y el paso sigue pendiente. Un almacén o configuración de confianza indisponible devuelve 503. El proveedor institucional puede conectarse posteriormente mediante `crear_app(verificador_firmas=...)`.
+
 
 **Preparar los PDFs en Windows para la prueba final.** En el `.env` de la raíz del proyecto se pueden agregar estas opciones para un ensayo local:
 
