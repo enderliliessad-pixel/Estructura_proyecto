@@ -82,6 +82,7 @@ def base_de_pruebas():
                 await driver.execute(ddl)
                 migracion = Path(__file__).resolve().parents[1] / "sql/15_v3_tramites_pendientes.sql"
                 await driver.execute(migracion.read_text(encoding="utf-8"))
+                await driver.execute(migracion.with_name("16_v3_correos_documentales.sql").read_text(encoding="utf-8"))
         finally:
             await engine.dispose()
         # Otra conexión debe poder ver el resultado ya confirmado.
@@ -115,6 +116,7 @@ def escenario_v3(base_de_pruebas):
             async with engine.begin() as conn:
                 await conn.execute(text("""
                     TRUNCATE
+                        vacaciones_v3.correos_documentales,
                         vacaciones_v3.reintegros,
                         vacaciones_v3.cancelaciones_parciales,
                         vacaciones_v3.minutos_convertidos,
@@ -621,6 +623,11 @@ def _preparar_pdf(tmp_path, etiqueta):
     return huella
 
 
+def fuente_saldo(saldo, dias, utilizados, disponibles):
+    return {"id_saldo": saldo, "dias": str(dias), "utilizados": str(utilizados),
+            "disponibles": str(disponibles)}
+
+
 def test_api_crear_solicitud_y_reservar_tramos(escenario_v3, tmp_path):
     """El mismo cliente observa las reservas tras el commit y el saldo inicial tras un error."""
     from httpx import ASGITransport, AsyncClient
@@ -641,6 +648,10 @@ def test_api_crear_solicitud_y_reservar_tramos(escenario_v3, tmp_path):
                       fin=(lunes + timedelta(days=9)).isoformat(), dias=10)
         anticipo = dict(sha256=_preparar_pdf(tmp_path, "anticipo"), inicio=(lunes + timedelta(days=10)).isoformat(),
                         fin=fin, dias=5)
+        async with factory() as sesion:
+            cupo = await sesion.scalar(text("SELECT total_anticipable FROM vacaciones_v3.resumen_saldo(1,now())"))
+        normal["fuentes_previstas"] = [fuente_saldo(1, 10, 5, 0)]
+        anticipo["fuentes_previstas"] = [fuente_saldo(2, 5, 0, cupo-5)]
         formularios = {"VACACIONES": normal, "ANTICIPADAS": anticipo}
         datos = dict(id_empleado=1, fecha_inicio=inicio, fecha_fin=fin, motivo="Vacaciones",
                      permite_anticipo=True, documentos=formularios)
@@ -757,7 +768,10 @@ def test_api_normal_multiperiodo_y_anticipo_solo(escenario_v3, tmp_path):
             fin = (lunes + timedelta(days=14)).isoformat()
             datos = dict(id_empleado=1, fecha_inicio=inicio, fecha_fin=fin, motivo="Descanso",
                          documentos={"VACACIONES": dict(sha256=_preparar_pdf(tmp_path, "ordinario"),
-                                                        inicio=inicio, fin=fin, dias=15)})
+                                                        inicio=inicio, fin=fin, dias=15, fuentes_previstas=[
+                                                            fuente_saldo(viejo,3,12,0),
+                                                            {"id_credito":credito,"dias":2,"utilizados":0,"disponibles":0},
+                                                            fuente_saldo(1,10,5,0)])})
             respuesta = await cliente.post(ruta, json=datos)
             assert respuesta.status_code == 201, respuesta.text
             normal, = respuesta.json()["documentos"]
@@ -798,7 +812,7 @@ def test_api_normal_multiperiodo_y_anticipo_solo(escenario_v3, tmp_path):
             dia = (lunes + timedelta(days=21)).isoformat()
             datos.update(fecha_inicio=dia, fecha_fin=dia, permite_anticipo=True, cupo_redondeado_th=cupo,
                          documentos={"ANTICIPADAS": dict(sha256=_preparar_pdf(tmp_path, "superior"),
-                                                        inicio=dia, fin=dia, dias=1)})
+                                                        inicio=dia, fin=dia, dias=1, fuentes_previstas=[fuente_saldo(2,1,0,cupo-1)])})
             respuesta = await cliente.post(ruta, json=datos)
             assert respuesta.status_code == 201, respuesta.text
             solicitud = respuesta.json()
@@ -884,13 +898,14 @@ def test_api_intervenciones_versiones_y_efectos(escenario_v3, tmp_path, desenlac
             identidad = 1
             inicio = lunes.isoformat()
             fin = (lunes + timedelta(days=14)).isoformat()
+            cupo = Decimal((await c.get(ruta_saldo)).json()["total_anticipable"])
             alta = await c.post(base + "/solicitudes", json={
                 "id_empleado": 1, "fecha_inicio": inicio, "fecha_fin": fin, "motivo": "Prueba",
                 "permite_anticipo": True, "documentos": {
                     "VACACIONES": {"inicio": inicio, "fin": (lunes + timedelta(days=9)).isoformat(),
-                                    "dias": 10, "sha256": normal},
+                                    "dias": 10, "sha256": normal, "fuentes_previstas": [fuente_saldo(1,10,5,0)]},
                     "ANTICIPADAS": {"inicio": (lunes + timedelta(days=10)).isoformat(), "fin": fin,
-                                     "dias": 5, "sha256": anticipo},
+                                     "dias": 5, "sha256": anticipo, "fuentes_previstas": [fuente_saldo(2,5,0,cupo-5)]},
                 }})
             assert alta.status_code == 201, alta.text
             n, a = alta.json()["documentos"]
@@ -915,8 +930,14 @@ def test_api_intervenciones_versiones_y_efectos(escenario_v3, tmp_path, desenlac
                 identidad = actor
                 salida = _preparar_pdf(tmp_path, f"{version}-firma-{orden}")
                 verificador.constancias[(tramo, version, orden, actor, "CONFORME", medio, entrada, salida)] = f"ITQ/{version}/{orden}"
-                resultado = await paso(url, version, orden=orden, decision="CONFORME", medio=medio,
-                                       sha256_entrada=entrada, sha256_salida=salida, entrega_verificada=orden == 1)
+                datos = dict(orden=orden, decision="CONFORME", medio=medio, sha256_entrada=entrada,
+                             sha256_salida=salida, entrega_verificada=orden == 1)
+                if desenlace == "aprobar_ambos" and url == doc and orden == 3:
+                    respuestas = await asyncio.gather(paso(url, version, **datos), paso(url, version, **datos))
+                    assert sorted(r.status_code for r in respuestas) == [201, 409]
+                    resultado = next(r for r in respuestas if r.status_code == 201)
+                else:
+                    resultado = await paso(url, version, **datos)
                 assert resultado.status_code == 201, resultado.text
                 ultima = resultado.json()["versiones"][-1]["intervenciones"][-1]
                 assert ultima["actor"] == ultima["registrado_por"] == actor
@@ -1278,7 +1299,7 @@ def test_api_permiso_archivo_cierres_y_reintegros(escenario_v3, tmp_path, anular
             h = _preparar_pdf(tmp_path, "reserva-saldo-acreditado")
             reserva = await c.post(base+"/solicitudes",json={
                 "id_empleado":1,"fecha_inicio":lunes.isoformat(),"fecha_fin":fin,"motivo":"Ensayo",
-                "documentos":{"VACACIONES":{"inicio":lunes.isoformat(),"fin":fin,"dias":10,"sha256":h}}})
+                "documentos":{"VACACIONES":{"inicio":lunes.isoformat(),"fin":fin,"dias":10,"sha256":h,"fuentes_previstas":[fuente_saldo(1,10,5,0)]}}})
             assert reserva.status_code == 201, reserva.text
             pendiente = await c.post(liquidar)
             assert pendiente.json() == {"id_empleado":1, "dias_convertidos":0,"minutos_pendientes":480}
@@ -1329,10 +1350,10 @@ def test_preaviso_inclusivo_y_justificacion_visible(escenario_v3, tmp_path):
         laborables = [hoy + timedelta(days=i) for i in range(7) if (hoy+timedelta(days=i)).weekday()<5]
         feriado, inicio = laborables[1:3]
         huella = _preparar_pdf(tmp_path, "plazo")
-        def peticion(dia):
+        def peticion(dia, disponibles=9):
             fecha = dia.isoformat()
             return {"id_empleado":1, "fecha_inicio":fecha, "fecha_fin":fecha, "motivo":"Ensayo",
-                    "documentos":{"VACACIONES":{"inicio":fecha,"fin":fecha,"dias":1,"sha256":huella}}}
+                    "documentos":{"VACACIONES":{"inicio":fecha,"fin":fecha,"dias":1,"sha256":huella,"fuentes_previstas":[fuente_saldo(1,1,5,disponibles)]}}}
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://itq") as cliente:
             async with factory.begin() as sesion:
                 await sesion.execute(text("INSERT INTO vacaciones_v3.feriados VALUES (:f,'Ensayo',true)"),{"f":feriado})
@@ -1340,7 +1361,7 @@ def test_preaviso_inclusivo_y_justificacion_visible(escenario_v3, tmp_path):
             async with factory.begin() as sesion:
                 await sesion.execute(text("UPDATE vacaciones_v3.feriados SET obligatorio=false WHERE fecha=:f"),{"f":feriado})
             assert (await cliente.post(base+"/solicitudes",json=peticion(inicio))).status_code == 201
-            corta = peticion(hoy)
+            corta = peticion(hoy, disponibles=8)
             assert (await cliente.post(base+"/solicitudes",json=corta)).status_code == 409
             corta["justificacion_plazo"] = "Emergencia familiar documentada"
             res = await cliente.post(base+"/solicitudes",json=corta)
@@ -1400,6 +1421,7 @@ def test_api_cruces_en_ambos_sentidos_y_en_paralelo(escenario_v3, tmp_path):
                     "solicitudes": {
                         "id_empleado": 1, "fecha_inicio": inicio, "fecha_fin": fin, "motivo": "Ensayo",
                         "documentos": {"VACACIONES": {"inicio": inicio, "fin": fin, "dias": 3,
+                                        "fuentes_previstas": [fuente_saldo(1,3,5,4 if orden=="paralelo" else 7)],
                                         "sha256": _preparar_pdf(tmp_path, f"vac-{offset}")}}},
                     "permisos": {
                         "id_empleado": 1, "desde": centro + "T08:00", "hasta": centro + "T09:00",

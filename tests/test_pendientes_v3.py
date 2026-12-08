@@ -10,7 +10,7 @@ from sqlalchemy.exc import DBAPIError
 from app.main import crear_app
 from app.modules.vacaciones.solicitudes.v2.archivos import DirectorioPDF
 from test_postgresql_vacaciones_v3 import (
-    _preparar_pdf, _proximo_lunes_habil, _ruta_permiso, base_de_pruebas, escenario_v3,
+    _preparar_pdf, _proximo_lunes_habil, _ruta_permiso, base_de_pruebas, escenario_v3, fuente_saldo,
 )
 
 BASE = "/api/v2/vacaciones"
@@ -24,10 +24,11 @@ def cliente(factory, carpeta):
     return app, AsyncClient(transport=ASGITransport(app=app), base_url="http://itq")
 
 
-def vacaciones(inicio, fin, pdf):
+def vacaciones(inicio, fin, pdf, libres=10):
+    dias = (fin-inicio).days + 1
     return {"fecha_inicio": str(inicio), "fecha_fin": str(fin), "motivo": "Vacaciones",
             "documentos": {"VACACIONES": {"inicio": str(inicio), "fin": str(fin),
-                          "dias": (fin-inicio).days+1, "sha256": pdf}}}
+                          "dias": dias, "sha256": pdf, "fuentes_previstas": [fuente_saldo(1,dias,5,libres-dias)]}}}
 
 
 def permiso(dia, pdf):
@@ -66,9 +67,10 @@ def test_editar_normal_a_mixta_y_retirar_por_fuente(escenario_v3, tmp_path):
             ruta = BASE+f'/solicitudes/{anterior["id_solicitud"]}'
             datos = vacaciones(lunes, fin, _preparar_pdf(tmp_path, "mixta-normal"))
             datos["permite_anticipo"] = True
-            datos["documentos"]["VACACIONES"].update(fin=str(frontera), dias=10)
+            datos["documentos"]["VACACIONES"].update(fin=str(frontera), dias=10, fuentes_previstas=[fuente_saldo(1,10,5,0)])
             datos["documentos"]["ANTICIPADAS"] = {"inicio": str(frontera+timedelta(days=1)),
-                                                   "fin": str(fin), "dias": 2, "sha256": anticipo}
+                                                   "fin": str(fin), "dias": 2, "sha256": anticipo,
+                                                   "fuentes_previstas": [fuente_saldo(2,2,0,Decimal(antes["total_anticipable"])-2)]}
             saldo_reservado = (await c.get(saldo)).json()
             for huella, codigo in [("0"*64, 422), (normal, 409)]:
                 datos["documentos"]["ANTICIPADAS"].update(sha256=huella, dias=3)
